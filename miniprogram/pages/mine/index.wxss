@@ -47,3 +47,21 @@
   color: #c3cbd8;
   font-size: 32rpx;
 }
+
+.entry-right {
+  display: flex;
+  align-items: center;
+}
+
+.badge {
+  min-width: 36rpx;
+  height: 36rpx;
+  line-height: 36rpx;
+  padding: 0 10rpx;
+  border-radius: 18rpx;
+  background: #e5484d;
+  color: #fff;
+  font-size: 22rpx;
+  text-align: center;
+  margin-right: 10rpx;
+}
