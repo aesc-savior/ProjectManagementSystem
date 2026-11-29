@@ -23,7 +23,8 @@
         <div class="form-grid">
             <div class="field">
                 <label>新的截止日期 *</label>
-                <input type="date" name="newDate" required>
+                <input type="date" name="newDate" required min="<%= pm.dao.Db.today() %>">
+                <div class="hint">必须晚于当前截止日<%= task.get("due_date").isEmpty() ? "" : "（" + h(task.get("due_date")) + "）" %>，且不能早于今天</div>
             </div>
             <div class="field full">
                 <label>延期原因 *</label>
