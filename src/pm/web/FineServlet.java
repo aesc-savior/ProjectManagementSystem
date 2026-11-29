@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-// 罚款：/fine?action=list|generate|pay
+// 罚款：/fine?action=list|rule|generate|pay|saveRule
 public class FineServlet extends HttpServlet {
 
     @Override
@@ -26,6 +26,18 @@ public class FineServlet extends HttpServlet {
         req.setCharacterEncoding("UTF-8");
         String uid = Web.uid(req);
         boolean admin = Web.isAdmin(req);
+
+        // PM-084 罚则设置页：只有管理员/项目经理能进
+        if ("rule".equals(Web.p(req, "action"))) {
+            if (!Web.isPm(req)) {
+                redirect(req, resp, "/fine?action=list", "只有项目经理可以查看罚款规则");
+                return;
+            }
+            req.setAttribute("rule", FineDao.rule());
+            req.getRequestDispatcher("/fine/rule.jsp").forward(req, resp);
+            return;
+        }
+
         List<Map<String, String>> rows = FineDao.list(uid, admin);
         req.setAttribute("rows", rows);
         req.setAttribute("overdue", manageableOverdue(req, admin));
@@ -42,7 +54,22 @@ public class FineServlet extends HttpServlet {
         String uid = Web.uid(req);
         boolean admin = Web.isAdmin(req);
 
-        if ("generate".equals(action)) {
+        if ("saveRule".equals(action)) {
+            // PM-084：单价是全局参数，只给管理员/项目经理改；改完写操作日志
+            if (!Web.isPm(req)) {
+                redirect(req, resp, "/fine?action=list", "只有项目经理可以修改罚款规则");
+                return;
+            }
+            String perDay = Web.p(req, "perDay");
+            String error = FineDao.savePerDay(perDay, Web.p(req, "remark"), Web.uname(req));
+            if (error != null) {
+                redirect(req, resp, "/fine?action=rule", error);
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "UPDATE", "fine:rule",
+                    "罚款单价改为 " + perDay + " 元/天", Web.ip(req));
+            redirect(req, resp, "/fine?action=rule", "罚款单价已更新为 " + perDay + " 元/天");
+        } else if ("generate".equals(action)) {
             if (!Web.isPm(req)) {
                 redirect(req, resp, "/fine?action=list", "只有项目经理可以生成罚款单");
                 return;
