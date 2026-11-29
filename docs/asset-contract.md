@@ -2,7 +2,7 @@
 
 > 归属：第三章「资产与合同管理」（PM-063～PM-072）
 > 本轮完成：**资产台账 + 领用归还 + 库存预警 + 合同台账 + 付款计划 + 变更归档 + 到期提醒 + 导出打印**。
-> 约束：不修改 `web.xml`、`head.jspf`、`pm.sql`、`app.css` 与任何既有 Java/JSP 文件，全部以新增文件接入。
+> 接入方式：业务代码全部以新增文件接入，不改动既有业务逻辑；仅在 `head.jspf` 的「工作区」增加一行「资产与合同」菜单入口，并在资产台账页提供切换至合同台账的链接。
 
 ---
 
@@ -38,13 +38,14 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_asset_contract.sql
 /pm/contract?action=list    合同台账
 ```
 
-模块未改动 `head.jspf`，因此侧边栏暂未增加菜单项；如需菜单入口，可自行在
-`web/WEB-INF/inc/head.jspf` 中加入下面两行（该改动不属于本次增量范围）：
+侧边栏「工作区」已加入单个「资产与合同」入口：
 
 ```jsp
-<a class="<%= "asset".equals(active) ? "active" : "" %>" href="<%= ctx %>/asset?action=list">资产管理</a>
-<a class="<%= "contract".equals(active) ? "active" : "" %>" href="<%= ctx %>/contract?action=list">合同管理</a>
+<a class="<%= "asset".equals(active) ? "active" : "" %>" href="<%= ctx %>/asset?action=list">资产与合同</a>
 ```
+
+资产与合同页面统一使用 `active = "asset"`，因此进入任一页面时该菜单项均高亮；
+资产台账页顶部提供「合同台账」链接用于切换。
 
 ---
 
@@ -90,6 +91,6 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_asset_contract.sql
 
 ## 五、已知限制
 
-- 侧边栏菜单未接入，需通过 URL 或按上文自行加两行链接。
+- 侧边栏「工作区」已接入单个「资产与合同」入口，页内可切换资产台账与合同台账。
 - 领用审批未接入审批中心（PM-080～087），使用资产模块自身的记录页处理。
 - 演示数据按业务编号去重，可重复执行；若编号已存在则保留现有记录，不覆盖。

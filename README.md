@@ -96,7 +96,7 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_asset_contract.sql
 ```
 
 两个 Servlet 用 `@WebServlet` 注解注册（`/asset`、`/contract`），无需改 `web.xml`；
-模块未改动 `head.jspf`，访问入口为 `/asset?action=list` 与 `/contract?action=list`，
+侧边栏「工作区」已加入「资产与合同」入口（复用 `head.jspf` 的 `active` 高亮），进入后为资产台账，页内可切换至合同台账；也可直接访问 `/asset?action=list` 与 `/contract?action=list`，
 详见 `docs/asset-contract.md`。
 
 ### 2. 数据库连接（推荐用配置文件，别用 -D 参数）
@@ -175,7 +175,7 @@ curl -X DELETE -H "Authorization: Bearer pm-demo-token" \
 ## 八、已知限制
 
 - 会议与纪要、甘特图、驾驶舱、小程序尚未实现；
-- 资产与合同模块未接入侧边栏菜单，需通过 `/asset?action=list`、`/contract?action=list` 访问（详见 `docs/asset-contract.md`）；
+- 资产与合同模块已从侧边栏「工作区」进入，页内可切换资产台账与合同台账（详见 `docs/asset-contract.md`）；
 - 微信支付、订阅消息为模拟，未接入真实商户号/AppID；
 - SQL 为字符串拼接（课程项目风格），生产应改 PreparedStatement；
 - 上传目录默认在系统临时目录，正式部署请设置 `-Dpm.upload.dir`；
