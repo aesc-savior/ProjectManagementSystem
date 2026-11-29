@@ -3,6 +3,7 @@ const auth = require('../../utils/auth')
 const pager = require('../../utils/pager')
 const fmt = require('../../utils/format')
 const toast = require('../../utils/toast')
+const config = require('../../utils/config')
 
 const TABS = [
   { key: '', text: '全部' },
@@ -30,6 +31,7 @@ Page(Object.assign(pager.methods({
   data: pager.data({
     tabs: TABS,
     status: '',
+    perDay: config.getFinePerDay(),
     summary: { count: 0, amount: 0 }
   }),
 
@@ -40,6 +42,7 @@ Page(Object.assign(pager.methods({
     }
     this.loadSummary()
     this.fetchList(true)
+    this.setData({ perDay: config.getFinePerDay() })
   },
 
   onPullDownRefresh() {

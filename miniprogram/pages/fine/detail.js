@@ -2,6 +2,7 @@ const api = require('../../utils/request')
 const auth = require('../../utils/auth')
 const fmt = require('../../utils/format')
 const toast = require('../../utils/toast')
+const config = require('../../utils/config')
 
 Page({
   data: {
@@ -9,6 +10,7 @@ Page({
     fine: null,
     canPay: false,
     paying: false,
+    perDay: config.getFinePerDay(),
     loading: true,
     error: ''
   },
@@ -22,6 +24,7 @@ Page({
       auth.redirectToLogin()
       return
     }
+    this.setData({ perDay: config.getFinePerDay() })
     this.load()
   },
 
