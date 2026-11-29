@@ -1,11 +1,6 @@
 package pm.web;
 
-import pm.dao.Db;
-import pm.dao.LogDao;
-import pm.dao.MeetingDao;
-import pm.dao.ProjectDao;
-import pm.dao.RemindDao;
-import pm.dao.UserDao;
+import pm.dao.*;
 import pm.util.Conf;
 import pm.util.WeChatNotifier;
 import pm.util.XlsxUtil;
@@ -66,6 +61,8 @@ public class MeetingServlet extends HttpServlet {
                 export(req, resp);
             } else if ("attach".equals(action)) {
                 attach(req, resp);
+            } else if ("minuteForm".equals(action)) {
+                minuteForm(req, resp);
             } else {
                 list(req, resp);
             }
@@ -88,7 +85,13 @@ public class MeetingServlet extends HttpServlet {
                 reply(req, resp);
             } else if ("deleteAttach".equals(action)) {
                 deleteAttach(req, resp);
-            } else {
+            } else if ("saveMinute".equals(action)) {
+                saveMinute(req, resp);
+            } else if ("todoDone".equals(action)) {
+                todoDone(req, resp);
+            } else if ("todoSync".equals(action)) {
+                todoSync(req, resp);
+            }else {
                 redirect(req, resp, "/meeting?action=list", "不支持的操作");
             }
         } catch (Exception e) {
@@ -174,6 +177,18 @@ public class MeetingServlet extends HttpServlet {
         }
         req.setAttribute("row", row);
         req.setAttribute("attendees", MeetingDao.attendees(id));
+
+        Map<String, String> minute = MeetingMinuteDao.get(id);
+        boolean editMinute = canEditMinute(req, row, minute);
+        if (minute != null && !"PUBLISHED".equals(minute.get("status")) && !editMinute) {
+            minute = null;   // 草稿只给编辑者看
+        }
+        req.setAttribute("minute", minute);
+        req.setAttribute("todos", minute == null
+                ? new ArrayList<Map<String, String>>()
+                : MeetingMinuteDao.todos(id));
+        req.setAttribute("canEditMinute", editMinute);
+        req.setAttribute("canSyncTask", canSyncTask(req, row));
         req.getRequestDispatcher("/meeting/view.jsp").forward(req, resp);
     }
 
@@ -191,6 +206,18 @@ public class MeetingServlet extends HttpServlet {
         req.setAttribute("row", row);
         req.setAttribute("attendees", MeetingDao.attendees(id));
         req.setAttribute("printTime", Db.now());
+
+        Map<String, String> minute = MeetingMinuteDao.get(id);
+        boolean editMinute = canEditMinute(req, row, minute);
+        if (minute != null && !"PUBLISHED".equals(minute.get("status")) && !editMinute) {
+            minute = null;   // 草稿只给编辑者看
+        }
+        req.setAttribute("minute", minute);
+        req.setAttribute("todos", minute == null
+                ? new ArrayList<Map<String, String>>()
+                : MeetingMinuteDao.todos(id));
+        req.setAttribute("canEditMinute", editMinute);
+        req.setAttribute("canSyncTask", canSyncTask(req, row));
         req.getRequestDispatcher("/meeting/print.jsp").forward(req, resp);
     }
 
@@ -687,4 +714,201 @@ public class MeetingServlet extends HttpServlet {
     private String s(String v) {
         return v == null ? "" : v;
     }
+
+    private void minuteForm(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> m = MeetingDao.get(id, Web.uid(req));
+        if (m == null) {
+            redirect(req, resp, "/meeting?action=list", "会议不存在");
+            return;
+        }
+        Map<String, String> minute = MeetingMinuteDao.get(id);
+        if (!canEditMinute(req, m, minute)) {
+            redirect(req, resp, "/meeting?action=view&id=" + id, "无权记录会议纪要");
+            return;
+        }
+
+        List<Map<String, String>> attendees = MeetingDao.attendees(id);
+
+// 没有纪要时，先拼一份草稿给页面预填，不落库；用户点保存才 insert
+        if (minute == null) {
+            minute = new HashMap<String, String>();
+            minute.put("content", buildDraft(m, attendees));
+            minute.put("resolution", "");
+        }
+
+        req.setAttribute("row", m);
+        req.setAttribute("attendees", attendees);
+        req.setAttribute("minute", minute);
+        req.setAttribute("todos", MeetingMinuteDao.todos(id));
+        req.getRequestDispatcher("/meeting/minute.jsp").forward(req, resp);
+    }
+    private void saveMinute(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> m = MeetingDao.get(id, Web.uid(req));
+        if (m == null) {
+            redirect(req, resp, "/meeting?action=list", "会议不存在");
+            return;
+        }
+        Map<String, String> old = MeetingMinuteDao.get(id);
+        if (!canEditMinute(req, m, old)) {
+            redirect(req, resp, "/meeting?action=view&id=" + id, "无权记录会议纪要");
+            return;
+        }
+
+        String content = Web.p(req, "content");
+        String resolution = Web.p(req, "resolution");
+        if (content.isEmpty() && resolution.isEmpty()) {
+            redirect(req, resp, "/meeting?action=minuteForm&id=" + id,
+                    "会议内容和决议至少填一项");
+            return;
+        }
+
+        MeetingMinuteDao.save(id, content, resolution, Web.uid(req), Web.uname(req));
+        MeetingMinuteDao.saveTodos(id,
+                req.getParameterValues("todoId"),
+                req.getParameterValues("todoContent"),
+                req.getParameterValues("todoOwnerId"),
+                req.getParameterValues("todoDue"),
+                req.getParameterValues("todoStatus"));
+
+        boolean publish = "1".equals(Web.p(req, "publish"));
+        if (publish) {
+            MeetingMinuteDao.publish(id);
+            if (old == null || !"PUBLISHED".equals(old.get("status"))) {
+                notifyMinute(id);   // 只在第一次发布时通知，避免每次保存都发
+            }
+        }
+
+        LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "meeting:" + id,
+                publish ? "发布会议纪要：" + m.get("topic") : "保存会议纪要：" + m.get("topic"),
+                Web.ip(req));
+        redirect(req, resp, "/meeting?action=view&id=" + id,
+                publish ? "会议纪要已发布" : "会议纪要已保存");
+    }
+    private boolean canEditMinute(HttpServletRequest req, Map<String, String> m,
+                                  Map<String, String> minute) {
+        if (m == null || "CANCELED".equals(m.get("status"))) return false;
+        String uid = Web.uid(req);
+        if (Web.isAdmin(req)) return true;
+        if (uid.equals(m.get("organizer_id"))) return true;
+        if (minute != null && uid.equals(minute.get("recorder_id"))) return true;
+        return Web.isPm(req)
+                && ProjectDao.canManage(m.get("project_id"), uid, Web.role(req), false);
+    }
+
+    private boolean canSyncTask(HttpServletRequest req, Map<String, String> m) {
+        if (m == null || "CANCELED".equals(m.get("status"))) return false;
+        if (Web.isAdmin(req)) return true;
+        return Web.isPm(req)
+                && ProjectDao.canManage(m.get("project_id"), Web.uid(req), Web.role(req), false);
+    }
+    private void todoDone(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String todoId = Web.p(req, "todoId");
+        Map<String, String> td = MeetingMinuteDao.todo(todoId);
+        if (td == null) {
+            redirect(req, resp, "/meeting?action=list", "待办不存在");
+            return;
+        }
+        String mid = td.get("meeting_id");
+        Map<String, String> m = MeetingDao.get(mid, Web.uid(req));
+        if (m == null || !canView(req, m)) {
+            redirect(req, resp, "/meeting?action=list", "无权操作该待办");
+            return;
+        }
+        if ("CANCELED".equals(m.get("status"))) {
+            redirect(req, resp, "/meeting?action=view&id=" + mid, "会议已取消");
+            return;
+        }
+
+        String uid = Web.uid(req);
+        boolean allowed = canEditMinute(req, m, MeetingMinuteDao.get(mid))
+                || uid.equals(td.get("owner_id"));
+        if (!allowed) {
+            redirect(req, resp, "/meeting?action=view&id=" + mid, "只有纪要编辑人或负责人可以完成");
+            return;
+        }
+
+        MeetingMinuteDao.markDone(todoId);
+        LogDao.write(uid, Web.uname(req), "UPDATE", "meeting:" + mid,
+                "完成会议待办：" + td.get("content"), Web.ip(req));
+        redirect(req, resp, "/meeting?action=view&id=" + mid, "待办已完成");
+    }
+    private void todoSync(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String todoId = Web.p(req, "todoId");
+        Map<String, String> td = MeetingMinuteDao.todo(todoId);
+        if (td == null) {
+            redirect(req, resp, "/meeting?action=list", "待办不存在");
+            return;
+        }
+        String mid = td.get("meeting_id");
+        Map<String, String> m = MeetingDao.get(mid, Web.uid(req));
+        if (m == null || !canView(req, m) || !canSyncTask(req, m)) {
+            redirect(req, resp, "/meeting?action=view&id=" + mid, "只有项目经理可以转任务");
+            return;
+        }
+
+        String taskId;
+        try {
+            taskId = MeetingMinuteDao.syncTask(todoId, m, Web.uname(req));
+        } catch (Exception e) {
+            redirect(req, resp, "/meeting?action=view&id=" + mid,
+                    e.getMessage() == null ? "转任务失败" : e.getMessage());
+            return;
+        }
+
+        LogDao.write(Web.uid(req), Web.uname(req), "ADD", "meeting:" + mid,
+                "会议待办转任务：todo=" + todoId + ", task=" + taskId, Web.ip(req));
+        redirect(req, resp, "/meeting?action=view&id=" + mid, "已生成任务 #" + taskId);
+    }
+    private void notifyMinute(String id) throws Exception {
+        Map<String, String> m = MeetingDao.get(id, "");
+        Map<String, String> minute = MeetingMinuteDao.get(id);
+        if (m == null || minute == null) return;
+
+        String title = "会议纪要：" + m.get("topic");
+        String resolution = s(minute.get("resolution"));
+        if (resolution.length() > 120) {
+            resolution = resolution.substring(0, 120) + "...";
+        }
+        if (resolution.isEmpty()) {
+            resolution = "（待补充）";
+        }
+
+        String content = "会议：" + m.get("topic")
+                + "\n时间：" + m.get("start_time")
+                + "\n参会：" + m.get("attendee_count") + " 人"
+                + "\n决议：" + resolution
+                + "\n待办：" + MeetingMinuteDao.todos(id).size() + " 项"
+                + "\n详情请打开会议查看。";
+        if (title.length() > 120) title = title.substring(0, 120);
+        if (content.length() > 480) content = content.substring(0, 480);
+
+        String[] wx = WeChatNotifier.send(title, content);
+        List<Map<String, String>> attendees = MeetingDao.attendees(id);
+        for (Map<String, String> a : attendees) {
+            if (a.get("user_id").equals(m.get("organizer_id"))) continue;
+            long rid = RemindDao.add(a.get("user_id"), a.get("user_name"), "MEETING",
+                    title, content, "/meeting?action=view&id=" + id, false);
+            if (rid > 0) RemindDao.markWeChat(rid, wx[0], wx[1]);
+        }
+    }
+    private String buildDraft(Map<String, String> m, List<Map<String, String>> attendees) {
+        StringBuilder b = new StringBuilder();
+        b.append("会议主题：").append(s(m.get("topic"))).append("\n");
+        b.append("会议时间：").append(s(m.get("start_time")))
+                .append(" ~ ").append(s(m.get("end_time"))).append("\n");
+        b.append("会议地点：").append(s(m.get("location"))).append("\n");
+        b.append("组织人：").append(s(m.get("organizer"))).append("\n");
+        b.append("参会人：");
+        for (int i = 0; i < attendees.size(); i++) {
+            if (i > 0) b.append("、");
+            b.append(s(attendees.get(i).get("user_name")));
+        }
+        b.append("\n\n会议议程：\n").append(s(m.get("agenda")));
+        b.append("\n\n会议内容：\n");
+        b.append("\n\n决议事项：\n");
+        return b.toString();
+    }
+
 }

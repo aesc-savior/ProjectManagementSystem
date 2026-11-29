@@ -18,6 +18,11 @@
   List<Map<String, String>> attendees =
           (List<Map<String, String>>) request.getAttribute("attendees");
   if (attendees == null) attendees = new ArrayList<Map<String, String>>();
+  Map<String, String> minute = (Map<String, String>) request.getAttribute("minute");
+  List<Map<String, String>> todos =
+          (List<Map<String, String>>) request.getAttribute("todos");
+  if (todos == null) todos = new ArrayList<Map<String, String>>();
+
   String st = MeetingDao.statusText(row);
 %>
 <!DOCTYPE html>
@@ -81,6 +86,30 @@
 
   <div class="section-title">会议议程</div>
   <div class="agenda"><%= e(row.get("agenda")) %></div>
+  <% if (minute != null) { %>
+  <h2>会议纪要</h2>
+  <div class="label">会议内容</div>
+  <div class="pre"><%= e(minute.get("content")) %></div>
+
+  <div class="label">决议事项</div>
+  <div class="pre"><%= e(minute.get("resolution")) %></div>
+
+  <div class="label">待办任务</div>
+  <table>
+    <thead><tr><th>待办</th><th>负责人</th><th>截止</th><th>状态</th></tr></thead>
+    <tbody>
+    <% for (Map<String, String> td : todos) { %>
+    <tr>
+      <td><%= e(td.get("content")) %></td>
+      <td><%= e(td.get("owner")) %></td>
+      <td><%= e(td.get("due_date")) %></td>
+      <td><%= "DONE".equals(td.get("show_status")) ? "已完成"
+              : ("CANCELED".equals(td.get("show_status")) ? "已取消" : "未完成") %></td>
+    </tr>
+    <% } %>
+    </tbody>
+  </table>
+  <% } %>
 
   <div class="section-title">参会人回执</div>
   <table>

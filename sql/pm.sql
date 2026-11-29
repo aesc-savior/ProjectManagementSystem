@@ -28,7 +28,10 @@ DROP TABLE IF EXISTS pm_project;
 DROP TABLE IF EXISTS pm_user;
 DROP TABLE IF EXISTS pm_meeting_attendee;
 DROP TABLE IF EXISTS pm_meeting;
-
+DROP TABLE IF EXISTS pm_meeting_todo;
+DROP TABLE IF EXISTS pm_meeting_minute;
+DROP TABLE IF EXISTS pm_task_member;
+DROP TABLE IF EXISTS pm_user_skill;
 -- ---------------------------------------------------------------------
 -- 用户
 -- ---------------------------------------------------------------------
@@ -88,27 +91,56 @@ CREATE TABLE pm_project_member (
 -- ---------------------------------------------------------------------
 -- 任务（parent_id=0 为顶层）
 -- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS pm_task_member (
+                                              id          BIGINT      NOT NULL AUTO_INCREMENT,
+                                              task_id     BIGINT      NOT NULL,
+                                              user_id     BIGINT      NOT NULL,
+                                              user_name   VARCHAR(64) DEFAULT NULL,
+    role_code   VARCHAR(16) NOT NULL DEFAULT 'MEMBER' COMMENT 'OWNER/MEMBER',
+    create_time DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_task_user (task_id, user_id),
+    KEY idx_member_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='任务参与人';
+
+CREATE TABLE IF NOT EXISTS pm_user_skill (
+                                             id          BIGINT      NOT NULL AUTO_INCREMENT,
+                                             user_id     BIGINT      NOT NULL,
+                                             skill_name  VARCHAR(50) NOT NULL,
+    skill_level TINYINT     NOT NULL DEFAULT 3 COMMENT '1-5',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_skill (user_id, skill_name),
+    KEY idx_skill_name (skill_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='成员技能';
+
+-- ============================================================
+-- 全新建库：pm_task 用这段
+-- ============================================================
 CREATE TABLE pm_task (
-  id             BIGINT        NOT NULL AUTO_INCREMENT,
-  project_id     BIGINT        NOT NULL,
-  parent_id      BIGINT        NOT NULL DEFAULT 0,
-  title          VARCHAR(255)  NOT NULL,
-  description    VARCHAR(1000) DEFAULT NULL,
-  assignee_id    BIGINT        DEFAULT NULL,
-  priority       VARCHAR(8)    NOT NULL DEFAULT 'MID',
-  status         VARCHAR(16)   NOT NULL DEFAULT 'TODO' COMMENT 'TODO/DOING/PAUSED/DONE/CANCELED',
-  progress       INT           NOT NULL DEFAULT 0,
-  start_date     DATE          DEFAULT NULL,
-  due_date       DATE          DEFAULT NULL,
-  estimate_hours DECIMAL(8,1)  NOT NULL DEFAULT 0,
-  actual_hours   DECIMAL(8,1)  NOT NULL DEFAULT 0,
-  create_time    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  creator        VARCHAR(64)   DEFAULT NULL,
-  del_flag       TINYINT       NOT NULL DEFAULT 0,
-  PRIMARY KEY (id),
-  KEY idx_project (project_id),
-  KEY idx_parent (parent_id),
-  KEY idx_assignee (assignee_id)
+                         id             BIGINT        NOT NULL AUTO_INCREMENT,
+                         project_id     BIGINT        NOT NULL,
+                         parent_id      BIGINT        NOT NULL DEFAULT 0,
+                         title          VARCHAR(255)  NOT NULL,
+                         description    VARCHAR(2000) DEFAULT NULL,
+                         assignee_id    BIGINT        DEFAULT NULL,
+                         priority       VARCHAR(8)    NOT NULL DEFAULT 'MID',
+                         status         VARCHAR(16)   NOT NULL DEFAULT 'TODO' COMMENT 'TODO/DOING/PAUSED/DONE/CANCELED',
+                         progress       INT           NOT NULL DEFAULT 0,
+                         start_date     DATE          DEFAULT NULL,
+                         due_date       DATE          DEFAULT NULL,
+                         estimate_hours DECIMAL(8,1)  NOT NULL DEFAULT 0,
+                         actual_hours   DECIMAL(8,1)  NOT NULL DEFAULT 0,
+                         required_role  VARCHAR(16)   DEFAULT NULL COMMENT 'MANAGER/MEMBER',
+                         required_skill VARCHAR(50)   DEFAULT NULL COMMENT '主要技能',
+                         create_time    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                         update_time    DATETIME      DEFAULT NULL,
+                         creator        VARCHAR(64)   DEFAULT NULL,
+                         del_flag       TINYINT       NOT NULL DEFAULT 0,
+                         PRIMARY KEY (id),
+                         KEY idx_project (project_id),
+                         KEY idx_parent (parent_id),
+                         KEY idx_assignee (assignee_id),
+                         KEY idx_due (due_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='任务';
 
 -- ---------------------------------------------------------------------
@@ -290,6 +322,39 @@ CREATE TABLE pm_meeting (
     KEY idx_meeting_project (project_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='会议';
 
+CREATE TABLE pm_meeting_minute (
+                                   id BIGINT NOT NULL AUTO_INCREMENT,
+                                   meeting_id BIGINT NOT NULL,
+                                   content MEDIUMTEXT COMMENT '会议内容',
+                                   resolution MEDIUMTEXT COMMENT '决议事项',
+                                   recorder_id BIGINT DEFAULT NULL COMMENT '记录人ID',
+                                   recorder VARCHAR(64) DEFAULT NULL COMMENT '记录人姓名',
+                                   status VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT/PUBLISHED',
+                                   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                                   update_time DATETIME DEFAULT NULL,
+                                   publish_time DATETIME DEFAULT NULL,
+                                   PRIMARY KEY (id),
+                                   UNIQUE KEY uk_minute_meeting (meeting_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='会议纪要';
+
+CREATE TABLE pm_meeting_todo (
+                                 id BIGINT NOT NULL AUTO_INCREMENT,
+                                 meeting_id BIGINT NOT NULL,
+                                 content VARCHAR(500) NOT NULL COMMENT '待办内容',
+                                 owner_id BIGINT DEFAULT NULL COMMENT '负责人ID',
+                                 owner VARCHAR(64) DEFAULT NULL COMMENT '负责人姓名',
+                                 due_date DATE DEFAULT NULL COMMENT '截止日期',
+                                 status VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/DONE/CANCELED',
+                                 task_id BIGINT NOT NULL DEFAULT 0 COMMENT '转成任务后的任务ID，0=未转',
+                                 sort_no INT NOT NULL DEFAULT 0,
+                                 create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                                 done_time DATETIME DEFAULT NULL,
+                                 PRIMARY KEY (id),
+                                 KEY idx_todo_meeting (meeting_id),
+                                 KEY idx_todo_owner (owner_id),
+                                 KEY idx_todo_task (task_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='会议待办';
+
 -- 会议参会人与回执
 CREATE TABLE pm_meeting_attendee (
     id           BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -388,3 +453,12 @@ SELECT @meetingId, u.id, u.user_name,
        CASE WHEN u.login_id = 'pm' THEN 'ACCEPTED' ELSE 'PENDING' END
 FROM pm_user u
 WHERE u.login_id IN ('pm', 'member', 'viewer');
+-- 演示技能，按需改
+INSERT IGNORE INTO pm_user_skill(user_id, skill_name, skill_level)
+SELECT id, 'Java', 4 FROM pm_user WHERE login_id IN ('admin', 'pm');
+INSERT IGNORE INTO pm_user_skill(user_id, skill_name, skill_level)
+SELECT id, '项目管理', 5 FROM pm_user WHERE login_id = 'pm';
+INSERT IGNORE INTO pm_user_skill(user_id, skill_name, skill_level)
+SELECT id, '前端', 3 FROM pm_user WHERE login_id = 'member';
+INSERT IGNORE INTO pm_user_skill(user_id, skill_name, skill_level)
+SELECT id, '测试', 3 FROM pm_user WHERE login_id = 'member';
