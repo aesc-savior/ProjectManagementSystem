@@ -51,6 +51,10 @@ Page({
     wx.navigateTo({ url: '/pages/notice/list' })
   },
 
+  toMessage() {
+    wx.navigateTo({ url: '/pages/message/list' })
+  },
+
   toDev() {
     wx.navigateTo({ url: '/pages/dev/index' })
   },
