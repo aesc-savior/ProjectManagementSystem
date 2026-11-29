@@ -1,0 +1,45 @@
+<%!
+    /* 资产与合同模块专用文案助手，延续公共头 head.jspf 的写法 */
+    private String assetStatusText(String v) {
+        if ("IN_USE".equals(v)) return "在用";
+        if ("REPAIR".equals(v)) return "维修";
+        if ("SCRAP".equals(v)) return "报废";
+        return "闲置";
+    }
+
+    private String assetStatusBadge(String v) {
+        if ("IN_USE".equals(v)) return "badge badge-borrowed";
+        if ("REPAIR".equals(v)) return "badge badge-pending";
+        if ("SCRAP".equals(v)) return "badge badge-destroyed";
+        return "badge badge-normal";
+    }
+
+    private String assetCategoryText(String v) {
+        if ("MATERIAL".equals(v)) return "材料";
+        if ("TOOL".equals(v)) return "工具";
+        return "设备";
+    }
+
+    private String contractStatusText(String v) {
+        if ("ACTIVE".equals(v)) return "履行中";
+        if ("CHANGED".equals(v)) return "已变更";
+        if ("ARCHIVED".equals(v)) return "已归档";
+        if ("VOID".equals(v)) return "已作废";
+        return "草稿";
+    }
+
+    private String contractStatusBadge(String v) {
+        if ("ACTIVE".equals(v)) return "badge badge-borrowed";
+        if ("CHANGED".equals(v)) return "badge badge-pending";
+        if ("ARCHIVED".equals(v)) return "badge badge-archived";
+        if ("VOID".equals(v)) return "badge badge-destroyed";
+        return "badge badge-normal";
+    }
+
+    private String contractTypeText(String v) {
+        if ("SERVICE".equals(v)) return "服务";
+        if ("OUTSOURCE".equals(v)) return "外包";
+        if ("OTHER".equals(v)) return "其他";
+        return "采购";
+    }
+%>
