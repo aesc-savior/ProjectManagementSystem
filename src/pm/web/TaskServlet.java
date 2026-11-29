@@ -1,5 +1,6 @@
 package pm.web;
 
+import pm.dao.Db;
 import pm.dao.LogDao;
 import pm.dao.ProjectDao;
 import pm.dao.TaskDao;
@@ -11,11 +12,12 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-// 任务模块：/task?action=list|addForm|editForm|save|delete|progress
+// 任务模块：/task?action=list|addForm|editForm|assignForm|progressForm|save|assign|delete|progress
 public class TaskServlet extends HttpServlet {
 
     private static final int PAGE_SIZE = 12;
@@ -33,30 +35,74 @@ public class TaskServlet extends HttpServlet {
 
         if ("addForm".equals(action)) {
             String projectId = Web.p(req, "projectId");
-            if (!Web.isPm(req) || !ProjectDao.canManage(projectId, uid, Web.role(req), all)) {
+            if (!canManage(req, projectId)) {
                 redirect(req, resp, "/task?action=list", "只有项目经理可以在该项目下创建任务");
                 return;
             }
             req.setAttribute("projectId", projectId);
             req.setAttribute("projects", ProjectDao.forSelect(uid, all));
-            req.setAttribute("users", UserDao.activeUsers());
-            req.setAttribute("parents", TaskDao.topTasks(projectId));
+            req.setAttribute("candidates", TaskDao.candidates(projectId, "", "", ""));
+            req.setAttribute("members", new ArrayList<Map<String, String>>());
+            req.setAttribute("skills", TaskDao.skills());
+            req.setAttribute("parents", TaskDao.topTasks(projectId, ""));
+            req.setAttribute("canManage", Boolean.TRUE);
+            req.setAttribute("canEditContent", Boolean.TRUE);
+            req.setAttribute("canProgress", Boolean.TRUE);
             req.getRequestDispatcher("/task/form.jsp").forward(req, resp);
             return;
         }
 
         if ("editForm".equals(action)) {
-            Map<String, String> row = TaskDao.get(Web.p(req, "id"));
-            if (row == null || !ProjectDao.canView(row.get("project_id"), uid, all)) {
+            String id = Web.p(req, "id");
+            Map<String, String> row = TaskDao.get(id, uid);
+            if (row == null || !canView(req, row)) {
                 redirect(req, resp, "/task?action=list", "任务不存在或没有权限");
                 return;
             }
+            boolean manage = canManage(req, row.get("project_id"));
+            boolean isAssignee = uid.equals(row.get("assignee_id"));
             req.setAttribute("row", row);
             req.setAttribute("projectId", row.get("project_id"));
             req.setAttribute("projects", ProjectDao.forSelect(uid, all));
-            req.setAttribute("users", UserDao.activeUsers());
-            req.setAttribute("parents", TaskDao.topTasks(row.get("project_id")));
+            req.setAttribute("candidates", TaskDao.candidates(row.get("project_id"), "", "", id));
+            req.setAttribute("members", TaskDao.members(id));
+            req.setAttribute("skills", TaskDao.skills());
+            req.setAttribute("parents", TaskDao.topTasks(row.get("project_id"), id));
+            req.setAttribute("canManage", Boolean.valueOf(manage));
+            req.setAttribute("canEditContent", Boolean.valueOf(manage || isAssignee));
+            req.setAttribute("canProgress", Boolean.valueOf(manage || isAssignee || TaskDao.isMember(id, uid)));
             req.getRequestDispatcher("/task/form.jsp").forward(req, resp);
+            return;
+        }
+
+        if ("assignForm".equals(action)) {
+            String id = Web.p(req, "id");
+            Map<String, String> row = TaskDao.get(id, uid);
+            if (row == null || !canManage(req, row.get("project_id"))) {
+                redirect(req, resp, "/task?action=list", "没有分配权限");
+                return;
+            }
+            String role = Web.p(req, "requiredRole");
+            String skill = Web.p(req, "requiredSkill");
+            req.setAttribute("row", row);
+            req.setAttribute("candidates", TaskDao.candidates(row.get("project_id"), role, skill, id));
+            req.setAttribute("members", TaskDao.members(id));
+            req.setAttribute("skills", TaskDao.skills());
+            req.setAttribute("fRole", role);
+            req.setAttribute("fSkill", skill);
+            req.getRequestDispatcher("/task/assign.jsp").forward(req, resp);
+            return;
+        }
+
+        if ("progressForm".equals(action)) {
+            String id = Web.p(req, "id");
+            Map<String, String> row = TaskDao.get(id, uid);
+            if (row == null || !canProgress(req, row)) {
+                redirect(req, resp, "/task?action=list", "没有更新进度的权限");
+                return;
+            }
+            req.setAttribute("row", row);
+            req.getRequestDispatcher("/task/progress.jsp").forward(req, resp);
             return;
         }
 
@@ -95,34 +141,73 @@ public class TaskServlet extends HttpServlet {
         String ctx = req.getContextPath();
 
         if ("save".equals(action)) {
-            String projectId = Web.p(req, "projectId");
-            Map<String, String> old = TaskDao.get(id);
-            boolean allowed;
-            if (old != null) {
-                allowed = (Web.isPm(req) && ProjectDao.canManage(old.get("project_id"), uid, Web.role(req), admin))
-                        || uid.equals(old.get("assignee_id"));
-            } else {
-                allowed = Web.isPm(req) && ProjectDao.canManage(projectId, uid, Web.role(req), admin);
-            }
-            if (!allowed) {
-                redirect(req, resp, "/task?action=list", "没有保存该任务的权限");
+            Map<String, String> old = id.isEmpty() ? null : TaskDao.get(id, uid);
+            if (!id.isEmpty() && old == null) {
+                redirect(req, resp, "/task?action=list", "任务不存在");
                 return;
             }
+
+            String projectId = Web.p(req, "projectId");
+            boolean manage;
+            boolean isAssignee = false;
+            if (old == null) {
+                manage = canManage(req, projectId);
+                if (!manage) {
+                    redirect(req, resp, "/task?action=list", "只有项目经理可以创建任务");
+                    return;
+                }
+            } else {
+                manage = canManage(req, old.get("project_id"));
+                isAssignee = uid.equals(old.get("assignee_id"));
+                if (!manage && !isAssignee) {
+                    redirect(req, resp, "/task?action=list", "没有保存该任务的权限");
+                    return;
+                }
+                if (!manage) {
+                    projectId = old.get("project_id");
+                } else if (!projectId.equals(old.get("project_id")) && !canManage(req, projectId)) {
+                    redirect(req, resp, "/task?action=editForm&id=" + id, "没有目标项目的管理权限");
+                    return;
+                }
+            }
+
             String title = Web.p(req, "title");
             if (title.isEmpty()) {
-                redirect(req, resp, "/task?action=list", "任务标题不能为空");
+                redirect(req, resp, "/task?action=editForm&id=" + id, "任务标题不能为空");
                 return;
             }
-            if (!projectId.matches("\\d{1,18}")) {
+            if (!Db.isId(projectId)) {
                 redirect(req, resp, "/task?action=list", "请选择所属项目");
                 return;
             }
+
+            String assigneeId = manage ? Web.p(req, "assigneeId") : old.get("assignee_id");
+            if (assigneeId == null || assigneeId.isEmpty()) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "请选择负责人");
+                return;
+            }
+            String[] memberIds = manage ? req.getParameterValues("memberIds") : null;
+            String memberError = validateMembers(projectId, assigneeId, memberIds);
+            if (memberError != null) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, memberError);
+                return;
+            }
+
+            String parentId = manage ? Web.p(req, "parentId") : old.get("parent_id");
+            if (parentId == null || parentId.isEmpty()) {
+                parentId = "0";
+            }
+            if (!TaskDao.validParent(id, parentId, projectId)) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "父任务不合法或形成循环");
+                return;
+            }
+
             Map<String, String> p = new HashMap<String, String>();
             p.put("projectId", projectId);
-            p.put("parentId", Web.p(req, "parentId"));
+            p.put("parentId", parentId);
             p.put("title", title);
-            p.put("description", Web.p(req, "description"));
-            p.put("assigneeId", Web.p(req, "assigneeId"));
+            p.put("description", cut(Web.p(req, "description"), 2000));
+            p.put("assigneeId", assigneeId);
             p.put("priority", Web.p(req, "priority"));
             p.put("status", Web.p(req, "status"));
             p.put("progress", Web.p(req, "progress"));
@@ -130,14 +215,53 @@ public class TaskServlet extends HttpServlet {
             p.put("dueDate", Web.p(req, "dueDate"));
             p.put("estimateHours", Web.p(req, "estimateHours"));
             p.put("actualHours", Web.p(req, "actualHours"));
+            p.put("requiredRole", manage ? Web.p(req, "requiredRole") : old.get("required_role"));
+            p.put("requiredSkill", manage ? Web.p(req, "requiredSkill") : old.get("required_skill"));
             p.put("creator", Web.uname(req));
+
             String savedId = TaskDao.save(id, p);
+            if (savedId.isEmpty()) {
+                redirect(req, resp, "/task?action=list", "保存失败，请重试");
+                return;
+            }
+            if (manage) {
+                TaskDao.saveMembers(savedId, assigneeId, memberIds);
+            }
             LogDao.write(uid, Web.uname(req), id.isEmpty() ? "ADD" : "UPDATE", "task:" + savedId,
                     (id.isEmpty() ? "创建" : "修改") + "任务：" + title, Web.ip(req));
             redirect(req, resp, "/task?action=editForm&id=" + savedId, "保存成功");
-        } else if ("delete".equals(action)) {
-            Map<String, String> task = TaskDao.get(id);
-            if (task == null || !(Web.isPm(req) && ProjectDao.canManage(task.get("project_id"), uid, Web.role(req), admin))) {
+            return;
+        }
+
+        if ("assign".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canManage(req, task.get("project_id"))) {
+                redirect(req, resp, "/task?action=list", "没有分配权限");
+                return;
+            }
+            String assigneeId = Web.p(req, "assigneeId");
+            if (assigneeId.isEmpty()) {
+                redirect(req, resp, "/task?action=assignForm&id=" + id, "请选择负责人");
+                return;
+            }
+            String[] memberIds = req.getParameterValues("memberIds");
+            String memberError = validateMembers(task.get("project_id"), assigneeId, memberIds);
+            if (memberError != null) {
+                redirect(req, resp, "/task?action=assignForm&id=" + id, memberError);
+                return;
+            }
+            TaskDao.assign(id, assigneeId, memberIds, Web.p(req, "requiredRole"),
+                    Web.p(req, "requiredSkill"), Web.p(req, "estimateHours"));
+            LogDao.write(uid, Web.uname(req), "ASSIGN", "task:" + id,
+                    "分配任务：负责人 " + assigneeId + "，参与人 "
+                            + (memberIds == null ? 0 : memberIds.length) + " 人", Web.ip(req));
+            redirect(req, resp, "/task?action=assignForm&id=" + id, "分配已保存");
+            return;
+        }
+
+        if ("delete".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canManage(req, task.get("project_id"))) {
                 redirect(req, resp, "/task?action=list", "没有删除权限");
                 return;
             }
@@ -146,32 +270,94 @@ public class TaskServlet extends HttpServlet {
                 redirect(req, resp, "/task?action=list", error);
                 return;
             }
-            LogDao.write(uid, Web.uname(req), "DELETE", "task:" + id, "删除任务", Web.ip(req));
+            String reason = Web.p(req, "reason");
+            String detail = "删除任务：" + task.get("title")
+                    + "；项目：" + task.get("project_name")
+                    + "；负责人：" + task.get("assignee")
+                    + "；截止：" + task.get("due_date")
+                    + (reason.isEmpty() ? "" : "；原因：" + reason);
+            LogDao.write(uid, Web.uname(req), "DELETE", "task:" + id, detail, Web.ip(req));
             redirect(req, resp, "/task?action=list", "任务已删除");
-        } else if ("progress".equals(action)) {
-            Map<String, String> task = TaskDao.get(id);
-            if (task == null) {
-                redirect(req, resp, "/task?action=list", "任务不存在");
+            return;
+        }
+
+        if ("progress".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有更新进度的权限");
                 return;
             }
-            boolean allowed = uid.equals(task.get("assignee_id"))
-                    || (Web.isPm(req) && ProjectDao.canManage(task.get("project_id"), uid, Web.role(req), admin));
-            if (!allowed) {
-                redirect(req, resp, "/task?action=list", "只有任务负责人可以更新进度");
+            if ("CANCELED".equals(task.get("status"))) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "已取消的任务不能更新进度");
                 return;
             }
             int progress = Web.i(req, "progress", 0);
             TaskDao.updateProgress(id, progress, Web.p(req, "actualHours"));
-            LogDao.write(uid, Web.uname(req), "UPDATE", "task:" + id, "更新进度为 " + progress + "%", Web.ip(req));
+            LogDao.write(uid, Web.uname(req), "UPDATE", "task:" + id,
+                    "更新进度为 " + Math.max(0, Math.min(100, progress)) + "%", Web.ip(req));
             redirect(req, resp, "/task?action=editForm&id=" + id, "进度已更新");
-        } else {
-            resp.sendRedirect(ctx + "/task?action=list");
+            return;
         }
+
+        resp.sendRedirect(ctx + "/task?action=list");
+    }
+
+    private boolean canManage(HttpServletRequest req, String projectId) {
+        if (!Db.isId(projectId)) {
+            return false;
+        }
+        if (Web.isAdmin(req)) {
+            return true;
+        }
+        return Web.isPm(req) && ProjectDao.canManage(projectId, Web.uid(req), Web.role(req), false);
+    }
+
+    private boolean canView(HttpServletRequest req, Map<String, String> row) {
+        if (Web.isAdmin(req)) {
+            return true;
+        }
+        if (canManage(req, row.get("project_id"))) {
+            return true;
+        }
+        String uid = Web.uid(req);
+        return uid.equals(row.get("assignee_id"))
+                || TaskDao.isMember(row.get("id"), uid)
+                || ProjectDao.canView(row.get("project_id"), uid, false);
+    }
+
+    private boolean canProgress(HttpServletRequest req, Map<String, String> row) {
+        String uid = Web.uid(req);
+        return canManage(req, row.get("project_id"))
+                || uid.equals(row.get("assignee_id"))
+                || TaskDao.isMember(row.get("id"), uid);
+    }
+
+    private String validateMembers(String projectId, String assigneeId, String[] memberIds) {
+        if (!ProjectDao.isMember(projectId, assigneeId)) {
+            return "负责人不是项目成员";
+        }
+        if (memberIds != null) {
+            for (String memberId : memberIds) {
+                if (!ProjectDao.isMember(projectId, memberId)) {
+                    return "参与人不是项目成员";
+                }
+            }
+        }
+        return null;
+    }
+
+    private String cut(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        s = s.trim();
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     private void redirect(HttpServletRequest req, HttpServletResponse resp,
                           String path, String msg) throws IOException {
         String sep = path.contains("?") ? "&" : "?";
-        resp.sendRedirect(req.getContextPath() + path + sep + "msg=" + URLEncoder.encode(msg, "UTF-8"));
+        resp.sendRedirect(req.getContextPath() + path + sep + "msg="
+                + URLEncoder.encode(msg, "UTF-8"));
     }
 }

@@ -23,7 +23,14 @@
   boolean canReply = "PENDING".equals(myReply) && !canceled && !ended
           && row.get("end_time").compareTo(Db.now()) >= 0;
 %>
-
+<%
+  Map<String, String> minute = (Map<String, String>) request.getAttribute("minute");
+  List<Map<String, String>> todos =
+          (List<Map<String, String>>) request.getAttribute("todos");
+  if (todos == null) todos = new ArrayList<Map<String, String>>();
+  boolean canEditMinute = Boolean.TRUE.equals(request.getAttribute("canEditMinute"));
+  boolean canSyncTask = Boolean.TRUE.equals(request.getAttribute("canSyncTask"));
+%>
 <div class="page-title">
   <div>
     <h2><%= h(row.get("topic")) %></h2>
@@ -74,7 +81,81 @@
   <h3>会议议程</h3>
   <div style="white-space:pre-wrap"><%= h(row.get("agenda")) %></div>
 </div>
+<div class="card">
+  <div class="flex" style="justify-content:space-between">
+    <h3>会议纪要</h3>
+    <div class="flex">
+      <% if (canEditMinute) { %>
+      <a class="btn btn-sm" href="<%= ctx %>/meeting?action=minuteForm&id=<%= vId %>">
+        <%= minute == null ? "记录纪要" : "编辑纪要" %>
+      </a>
+      <% } %>
+      <% if (minute != null) { %>
+      <a class="btn btn-sm" href="<%= ctx %>/meeting?action=print&id=<%= vId %>" target="_blank">打印</a>
+      <% } %>
+    </div>
+  </div>
 
+  <% if (minute == null) { %>
+  <div class="empty">暂无会议纪要。</div>
+  <% } else { %>
+  <div class="muted" style="margin-bottom:6px">
+    记录人：<%= h(minute.get("recorder")) %>
+    · 状态：<%= "PUBLISHED".equals(minute.get("status")) ? "已发布" : "草稿" %>
+  </div>
+
+  <h4>会议内容</h4>
+  <div style="white-space:pre-wrap"><%= h(minute.get("content")) %></div>
+
+  <h4>决议事项</h4>
+  <div style="white-space:pre-wrap"><%= h(minute.get("resolution")) %></div>
+
+  <h4>待办任务</h4>
+  <% if (todos.isEmpty()) { %>
+  <div class="empty">暂无待办。</div>
+  <% } else { %>
+  <table class="grid">
+    <thead>
+    <tr><th>待办</th><th>负责人</th><th>截止</th><th>状态</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+    <% for (Map<String, String> td : todos) {
+      String tdStatus = td.get("show_status");
+      String tdText = "DONE".equals(tdStatus) ? "已完成"
+              : ("CANCELED".equals(tdStatus) ? "已取消" : "未完成");
+      String tdBadge = "DONE".equals(tdStatus) ? "badge badge-approved"
+              : ("CANCELED".equals(tdStatus) ? "badge badge-destroyed" : "badge badge-pending");
+      boolean linked = !"0".equals(td.get("task_id")); %>
+    <tr>
+      <td><%= h(td.get("content")) %></td>
+      <td><%= h(td.get("owner")) %></td>
+      <td><%= h(td.get("due_date")) %></td>
+      <td><span class="<%= tdBadge %>"><%= tdText %></span></td>
+      <td class="ops">
+        <% if (!"DONE".equals(tdStatus) && !"CANCELED".equals(tdStatus)
+                && (canEditMinute || uid.equals(td.get("owner_id")))) { %>
+        <form method="post" action="<%= ctx %>/meeting?action=todoDone" style="display:inline">
+          <input type="hidden" name="todoId" value="<%= td.get("id") %>">
+          <button class="btn btn-sm">完成</button>
+        </form>
+        <% } %>
+        <% if (linked) { %>
+        <a class="btn btn-sm"
+           href="<%= ctx %>/task?action=editForm&id=<%= td.get("task_id") %>">查看任务</a>
+        <% } else if (canSyncTask) { %>
+        <form method="post" action="<%= ctx %>/meeting?action=todoSync" style="display:inline">
+          <input type="hidden" name="todoId" value="<%= td.get("id") %>">
+          <button class="btn btn-sm">转任务</button>
+        </form>
+        <% } %>
+      </td>
+    </tr>
+    <% } %>
+    </tbody>
+  </table>
+  <% } %>
+  <% } %>
+</div>
 <div class="card">
   <h3>参会人回执</h3>
   <table class="grid">

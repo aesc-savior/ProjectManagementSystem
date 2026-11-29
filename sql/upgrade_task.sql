@@ -1,0 +1,9 @@
+USE pm;
+
+ALTER TABLE pm_task
+    ADD COLUMN required_role  VARCHAR(16) DEFAULT NULL,
+    ADD COLUMN required_skill VARCHAR(50) DEFAULT NULL,
+    ADD COLUMN update_time    DATETIME    DEFAULT NULL;
+
+ALTER TABLE pm_task
+    MODIFY COLUMN description VARCHAR(2000) DEFAULT NULL;
