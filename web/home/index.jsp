@@ -29,7 +29,6 @@
 <div class="page-title">
     <div>
         <h2>你好，<%= h(curName) %></h2>
-        <div class="sub">这是项目概览页，数据实时来自数据库；不同角色看到的范围不同。</div>
     </div>
     <% if (isPm) { %>
     <a class="btn btn-primary" href="<%= ctx %>/project?action=addForm">+ 新建项目</a>
@@ -40,7 +39,6 @@
     <div class="stat">
         <div class="label">可见项目</div>
         <div class="value"><%= projCount %></div>
-        <div class="hint">管理员看全部，其他角色看自己负责/参与</div>
     </div>
     <div class="stat">
         <div class="label">我的待办任务</div>

@@ -406,14 +406,29 @@ public class WeeklyServlet extends HttpServlet {
             resp.sendError(404, "附件文件不存在");
             return;
         }
-        String ext = row.get("attach_name");
-        int dot = ext == null ? -1 : ext.lastIndexOf('.');
-        String suffix = dot > -1 ? ext.substring(dot + 1) : "";
-        String name = WeeklyDao.fileName(row.get("project_no"), row.get("week_no"),
-                row.get("user_name"), 1, suffix);
+        // 下载附件时优先用上传时的原始文件名（attach_name）
+        String original = row.get("attach_name");
+        if (original == null) {
+            original = "";
+        }
+        original = original.replace("\\", "/");
+        if (original.contains("/")) {
+            original = original.substring(original.lastIndexOf('/') + 1);
+        }
+        original = original.replace("\"", "").replace("\r", "").replace("\n", "").trim();
+        String suffix = "";
+        int dot = original.lastIndexOf('.');
+        if (dot > -1) {
+            suffix = original.substring(dot + 1);
+        }
+        if (original.isEmpty()) {
+            original = WeeklyDao.fileName(row.get("project_no"), row.get("week_no"),
+                    row.get("user_name"), 1, suffix);
+        }
+        String fallback = "weekly" + (suffix.isEmpty() ? "" : "." + suffix);
         resp.setContentType("application/octet-stream");
-        resp.setHeader("Content-Disposition", "attachment; filename=\"attach." + suffix + "\"; filename*=UTF-8''"
-                + URLEncoder.encode(name, "UTF-8").replace("+", "%20"));
+        resp.setHeader("Content-Disposition", "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''"
+                + URLEncoder.encode(original, "UTF-8").replace("+", "%20"));
         try (InputStream in = new FileInputStream(file); OutputStream out = resp.getOutputStream()) {
             byte[] buf = new byte[8192];
             int len;
@@ -421,7 +436,7 @@ public class WeeklyServlet extends HttpServlet {
                 out.write(buf, 0, len);
             }
         }
-        LogDao.write(uid, Web.uname(req), "DOWNLOAD", "weekly:" + row.get("id"), "下载周报附件：" + name, "");
+        LogDao.write(uid, Web.uname(req), "DOWNLOAD", "weekly:" + row.get("id"), "下载周报附件：" + original, "");
     }
 
     // 导出
