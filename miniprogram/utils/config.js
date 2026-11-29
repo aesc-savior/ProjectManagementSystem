@@ -31,6 +31,23 @@ const config = {
 
 const BASE_KEY = 'mp_base_url'
 const OFFLINE_KEY = 'mp_offline'
+const FINE_KEY = 'mp_fine_per_day'
+
+/** 罚款单价缓存：默认 100，服务端 /config 返回后覆盖（PM-084 单价可配置） */
+let finePerDay = 100
+
+function getFinePerDay() {
+  const v = Number(wx.getStorageSync(FINE_KEY) || 0)
+  return v > 0 ? v : finePerDay
+}
+
+function setFinePerDay(v) {
+  const n = Number(v || 0)
+  if (n > 0) {
+    finePerDay = n
+    wx.setStorageSync(FINE_KEY, n)
+  }
+}
 
 /** 实际使用的接口根地址：本地缓存优先（服务器设置页写这个键） */
 function apiBase() {
@@ -73,6 +90,9 @@ module.exports = {
   setBase: setBase,
   isOffline: isOffline,
   setOffline: setOffline,
+  getFinePerDay: getFinePerDay,
+  setFinePerDay: setFinePerDay,
+  FINE_KEY: FINE_KEY,
   BASE_KEY: BASE_KEY,
   OFFLINE_KEY: OFFLINE_KEY
 }

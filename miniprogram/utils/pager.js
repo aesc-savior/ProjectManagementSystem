@@ -50,6 +50,8 @@ function methods(options) {
       const query = Object.assign({ page: page, size: this.data.size }, paramsFn.call(this))
       return api.get(url, query, { silent: true })
         .then((res) => {
+          // 把原始响应挂到页面上：个别接口除 list/total 外还带回统计值（如消息未读数）
+          this.last = res
           const rows = mapFn.call(this, (res && res.list) || [])
           this.setData({
             list: reset ? rows : this.data.list.concat(rows),
