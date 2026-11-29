@@ -12,6 +12,7 @@
     "pages/fine/detail",
     "pages/notice/list",
     "pages/notice/detail",
+    "pages/message/list",
     "pages/mine/index",
     "pages/dev/index"
   ],

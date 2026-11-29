@@ -1,4 +1,5 @@
 const api = require('./utils/request')
+const config = require('./utils/config')
 
 App({
   globalData: {
@@ -10,7 +11,22 @@ App({
   onLaunch() {
     // 有令牌就先当作已登录，具体有效性由各页 /me 校验（401 会自动回登录页）
     this.globalData.user = api.getUser()
+    this.syncConfig()
     this.watchUpdate()
+  },
+
+  /** 拉服务端能力配置：罚款单价等由后台页面维护，前端只缓存，失败就用默认值 */
+  syncConfig() {
+    if (!api.getToken()) {
+      return
+    }
+    api.get('/config', {}, { silent: true })
+      .then((c) => {
+        if (c) {
+          config.setFinePerDay(c.finePerDay)
+        }
+      })
+      .catch(() => null)
   },
 
   /** 小版本热更：下次冷启动生效，不打断当前操作 */
