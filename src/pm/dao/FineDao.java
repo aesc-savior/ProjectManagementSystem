@@ -10,7 +10,59 @@ import java.util.Set;
 // 延期罚款：按超期天数生成罚款单，支付走模拟回调
 public class FineDao {
 
+    // 默认单价：pm_fine_rule 没有配置行（或没执行升级脚本）时用它兜底
     public static final int PER_DAY = 100;
+
+    // PM-084 可配置单价。表不存在 / 没配置行 / 值非法时都回落到 PER_DAY，
+    // 这样队友只拉代码不执行 upgrade_fine_rule.sql 也不会 500
+    public static int perDay() {
+        try {
+            long v = Db.queryLong("select per_day from pm_fine_rule where id=1");
+            return v > 0 ? (int) v : PER_DAY;
+        } catch (RuntimeException e) {
+            return PER_DAY;
+        }
+    }
+
+    // 配置页展示用；表不存在时返回默认值
+    public static Map<String, String> rule() {
+        try {
+            Map<String, String> r = Db.queryOne(
+                    "select per_day, remark, update_by, update_time from pm_fine_rule where id=1");
+            if (r != null && !r.isEmpty()) {
+                return r;
+            }
+        } catch (RuntimeException e) {
+            // 未执行升级脚本，走下面的默认值
+        }
+        Map<String, String> def = new java.util.LinkedHashMap<String, String>();
+        def.put("per_day", String.valueOf(PER_DAY));
+        def.put("remark", "系统默认单价（配置表未初始化）");
+        def.put("update_by", "");
+        def.put("update_time", "");
+        return def;
+    }
+
+    // 保存单价；返回错误提示，成功返回 null
+    public static String savePerDay(String perDay, String remark, String operator) {
+        int v;
+        try {
+            v = Integer.parseInt(perDay == null ? "" : perDay.trim());
+        } catch (NumberFormatException e) {
+            return "罚款单价必须是整数";
+        }
+        if (v < 1 || v > 10000) {
+            return "罚款单价需在 1 ~ 10000 元/天之间";
+        }
+        // 先 update，影响 0 行说明还没有配置行，再补 insert（单行 upsert）
+        int rows = Db.update("update pm_fine_rule set per_day=" + v + ", remark='" + sql(remark)
+                + "', update_by='" + sql(operator) + "', update_time='" + Db.now() + "' where id=1");
+        if (rows == 0) {
+            Db.update("insert into pm_fine_rule(id,per_day,remark,update_by,update_time) values(1,"
+                    + v + ",'" + sql(remark) + "','" + sql(operator) + "','" + Db.now() + "')");
+        }
+        return null;
+    }
 
     private static final String BASE_SELECT =
             "select f.id, f.project_id, f.user_id, f.user_name, f.amount, f.reason, f.status,"
@@ -109,8 +161,9 @@ public class FineDao {
             return "该项目本期（截止 " + endDate + "）的罚款单已生成过，不能重复开单";
         }
 
-        long amount = days * PER_DAY;
-        String reason = "项目「" + p.get("name") + "」超期 " + days + " 天，按 " + PER_DAY + " 元/天计。";
+        int perDay = perDay();
+        long amount = (long) days * perDay;
+        String reason = "项目「" + p.get("name") + "」超期 " + days + " 天，按 " + perDay + " 元/天计。";
         try {
             Db.update("insert into pm_fine(project_id,user_id,user_name,amount,reason,status,"
                     + "due_date,create_time) values(" + projectId + "," + p.get("owner_id") + ",'"
