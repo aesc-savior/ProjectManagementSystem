@@ -38,7 +38,7 @@
     </view>
   </view>
 
-  <view class="hint">提示：审批通过后任务截止日自动更新；超期未完成会按 100 元/天生成罚款单。</view>
+  <view class="hint">提示：审批通过后任务截止日自动更新；超期未完成会按 {{perDay}} 元/天生成罚款单。</view>
 
   <view class="btn btn-primary mt24 {{submitting ? 'disabled' : ''}}" bindtap="submit">
     {{submitting ? '提交中…' : '提交申请'}}
