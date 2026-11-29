@@ -194,6 +194,29 @@ public class ApprovalDao {
         if (rows == 0) {
             return "该申请已被处理，请刷新后查看";
         }
+
+        // PM-082：结论回写给申请人。放在状态更新成功之后，失败分支不会误发；
+        // dedupe 传 false —— 一次申请只可能被处理一次（上面是条件更新），
+        // 若按「同人同类型同标题当天一条」去重，同一天批两条就只会收到一条通知。
+        String taskTitle = a.get("task_title");
+        if (taskTitle == null || taskTitle.isEmpty()) {
+            taskTitle = a.get("title");
+        }
+        String oldDate = a.get("old_date");
+        String remindContent;
+        if (pass) {
+            remindContent = "任务「" + taskTitle + "」的截止日"
+                    + (oldDate == null || oldDate.isEmpty() ? "" : "由 " + oldDate + " ")
+                    + "改为 " + newDate;
+        } else {
+            remindContent = "任务「" + taskTitle + "」的延期申请被驳回，意见："
+                    + (opinion == null ? "" : opinion.trim());
+        }
+        // target_url 存 PC 的相对路径：PC 的「去处理」直接跳到审批列表，
+        // 小程序端从 query 里取 id 转成 /pages/approval/detail
+        RemindDao.add(a.get("applicant_id"), a.get("applicant"), "APPROVAL",
+                pass ? "延期申请已通过" : "延期申请被驳回",
+                remindContent, "/approval?action=list&id=" + id, false);
         return null;
     }
 }
