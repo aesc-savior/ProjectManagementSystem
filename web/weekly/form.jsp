@@ -124,6 +124,17 @@
 </div>
 <% } %>
 
+<% if (edit && ("DRAFT".equals(status) || "REJECTED".equals(status))) { %>
+<div class="card">
+    <h3>删除</h3>
+    <div class="muted mb">草稿或退回的周报可以直接删除，删除后不可恢复；已提交、已审核的周报不允许删除。</div>
+    <form method="post" action="<%= ctx %>/weekly?action=delete&id=<%= id %>"
+          onsubmit="return confirm('删除后不可恢复，确认删除这份周报？')">
+        <button class="btn btn-danger" type="submit">删除周报</button>
+    </form>
+</div>
+<% } %>
+
 <% if (edit && "SUBMITTED".equals(status)) { %>
 <div class="card">
     <h3>撤回</h3>
