@@ -1,8 +1,10 @@
 package pm.dao;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 // 项目数据访问：列表/查询/增删改/状态/成员/统计
 // 表结构见 sql/pm.sql，全部使用 pm_ 前缀
@@ -224,6 +226,26 @@ public class ProjectDao {
             return false;
         }
         return uid.equals(p.get("owner_id")) || isMember(projectId, uid);
+    }
+
+    // 当前用户有权管理的项目 id 集合，列表页一次查出，避免每行再查库
+    public static Set<String> managedIds(String uid, String role, boolean admin) {
+        Set<String> ids = new HashSet<String>();
+        if (admin) {
+            for (Map<String, String> r : Db.query("select id from pm_project where del_flag=0")) {
+                ids.add(r.get("id"));
+            }
+            return ids;
+        }
+        if (!"PM".equals(role) || !Db.isId(uid)) {
+            return ids;
+        }
+        for (Map<String, String> r : Db.query("select id from pm_project where del_flag=0 and owner_id=" + uid
+                + " union select project_id as id from pm_project_member where user_id=" + uid
+                + " and role_code='MANAGER'")) {
+            ids.add(r.get("id"));
+        }
+        return ids;
     }
 
     // 下拉框：当前用户可见的项目
