@@ -32,19 +32,15 @@
         <form method="post" action="<%= ctx %>/auth?action=login">
             <div class="field">
                 <label>登录账号</label>
-                <input type="text" name="loginId" autofocus placeholder="例如 admin">
+                <input type="text" name="loginId" >
             </div>
             <div class="field">
                 <label>登录密码</label>
-                <input type="password" name="password" placeholder="初始密码 123456">
+                <input type="password" name="password" >
             </div>
             <button class="btn btn-primary" type="submit">登 录</button>
         </form>
 
-        <div class="demo">
-            演示账号：admin / pm / member / viewer，密码均为 123456<br>
-            管理员、项目经理、成员、查看者看到的菜单与按钮不同
-        </div>
     </div>
 </div>
 </body>

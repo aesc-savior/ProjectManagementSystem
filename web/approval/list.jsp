@@ -7,11 +7,13 @@
     List<Map<String, String>> mine = (List<Map<String, String>>) request.getAttribute("mine");
     if (pending == null) pending = new ArrayList<Map<String, String>>();
     if (mine == null) mine = new ArrayList<Map<String, String>>();
+    Object pcObj = request.getAttribute("pendingCount");
+    long pendingCount = pcObj == null ? pending.size() : (Long) pcObj;
 %>
 <div class="page-title">
     <div>
         <h2>审批中心</h2>
-        <div class="sub">待我审批 <b><%= pending.size() %></b> 条；驳回必须填写意见，通过后任务截止日自动更新。</div>
+        <div class="sub">待我审批 <b><%= pendingCount %></b> 条；驳回必须填写意见，通过后任务截止日自动更新。</div>
     </div>
 </div>
 
@@ -20,8 +22,11 @@
     <% if (pending.isEmpty()) { %>
     <div class="empty">没有待审批事项。</div>
     <% } else { %>
+    <% if (pendingCount > pending.size()) { %>
+    <div class="alert alert-info">共 <%= pendingCount %> 条待办，当前仅显示最近 <%= pending.size() %> 条。</div>
+    <% } %>
     <table class="grid">
-        <thead><tr><th>申请</th><th>申请人</th><th>延期原因</th><th>新截止日</th><th>提交时间</th><th>处理</th></tr></thead>
+        <thead><tr><th>申请</th><th>申请人</th><th>延期原因</th><th>原截止日 → 新截止日</th><th>提交时间</th><th>处理</th></tr></thead>
         <tbody>
         <% for (Map<String, String> r : pending) { %>
         <tr>
@@ -31,7 +36,7 @@
             </td>
             <td><%= h(r.get("applicant")) %></td>
             <td><%= h(r.get("detail")) %></td>
-            <td class="nowrap"><%= h(r.get("new_date")) %></td>
+            <td class="nowrap"><%= r.get("old_date").isEmpty() ? "—" : h(r.get("old_date")) %> → <b><%= h(r.get("new_date")) %></b></td>
             <td class="nowrap"><%= h(r.get("create_time")) %></td>
             <td>
                 <form class="flex" method="post" action="<%= ctx %>/approval?action=decide&id=<%= r.get("id") %>">

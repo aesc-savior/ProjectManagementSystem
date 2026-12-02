@@ -28,6 +28,13 @@
   </view>
 
   <view class="card mt24">
+    <view class="entry" bindtap="toMessage">
+      <text>消息中心</text>
+      <view class="entry-right">
+        <text wx:if="{{stats.remindUnread > 0}}" class="badge">{{stats.remindUnread}}</text>
+        <text class="arrow">›</text>
+      </view>
+    </view>
     <view class="entry" bindtap="toFine">
       <text>罚款台账</text>
       <text class="arrow">›</text>

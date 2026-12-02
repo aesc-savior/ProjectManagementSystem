@@ -1,276 +1,102 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
-<%@ page import="pm.dao.*,java.util.*,pm.web.Web" %>
+<%@ page import="pm.dao.*,java.util.*" %>
 <% String pageTitle = "统计报表"; String active = "stat"; %>
 <%@ include file="/WEB-INF/inc/head.jspf" %>
 <%
-    //当前用户id
-    String uid = Web.uid(request);
-    //是否为管理员
-    boolean all = Web.isAdmin(request);
-    long projectTotal = ProjectDao.countAll(uid, all);//项目总数
-    long taskTotal = StatDao.countMyTasks(uid);//任务总数
-    long taskDone = StatDao.countMyDoneTasks(uid);//已完成任务数
-    long unpaidFine = FineDao.sumUnpaid(uid, all);//未缴纳罚款总额
-    long pendingApproval = ApprovalDao.countPending(uid, all);//待审批申请数
-    long delayTaskCount = StatDao.myDelayTasks(uid).size();//延期任务数
-    long overdueProjCount = StatDao.myOverdueProjects(uid, all).size();//超期项目数
-    long overdueTaskCount = StatDao.myOverdueTasks(uid).size();//超期任务数
-    //总预算(防止金额过大，存为字符串)
-    String budgetStr = "0";
-    if (request.getAttribute("budget") != null) {
-        budgetStr = String.valueOf(request.getAttribute("budget"));
-    }
-    List<Map<String, String>> projectStatus = ProjectDao.countByStatus(uid, all);//个人(uid)项目状态
-    List<Map<String, String>> taskStatus = StatDao.myTaskStatus(uid, all);//个人任务状态
-    List<Map<String, String>> weeklyStatus = StatDao.weeklyStatusByUser(uid, all);//个人周报状态
-    List<Map<String, String>> monthly = StatDao.monthlyNewProjects(uid, all);//近6月新增项目
-    //自定义报表
-    String customType = request.getParameter("type");
-    if (customType == null) customType = "project";//默认选择维度为项目、全部状态
-    String customStatus = request.getParameter("status");
-    if (customStatus == null) customStatus = "";
-    //自定义报表数据
-    List<Map<String, String>> customData = (List<Map<String, String>>) request.getAttribute("reportData");
-    if (customData == null) customData = new ArrayList<Map<String, String>>();
+    long projectTotal = request.getAttribute("projectTotal") == null ? 0 : (Long) request.getAttribute("projectTotal");
+    long taskTotal = request.getAttribute("taskTotal") == null ? 0 : (Long) request.getAttribute("taskTotal");
+    long taskDone = request.getAttribute("taskDone") == null ? 0 : (Long) request.getAttribute("taskDone");
+    long budget = request.getAttribute("budget") == null ? 0 : (Long) request.getAttribute("budget");
+    long unpaidFine = request.getAttribute("unpaidFine") == null ? 0 : (Long) request.getAttribute("unpaidFine");
+    long pendingApproval = request.getAttribute("pendingApproval") == null ? 0 : (Long) request.getAttribute("pendingApproval");
+    List<Map<String, String>> projectStatus = (List<Map<String, String>>) request.getAttribute("projectStatus");
+    List<Map<String, String>> taskStatus = (List<Map<String, String>>) request.getAttribute("taskStatus");
+    List<Map<String, String>> weeklyStatus = (List<Map<String, String>>) request.getAttribute("weeklyStatus");
+    List<Map<String, String>> monthly = (List<Map<String, String>>) request.getAttribute("monthly");
     if (projectStatus == null) projectStatus = new ArrayList<Map<String, String>>();
     if (taskStatus == null) taskStatus = new ArrayList<Map<String, String>>();
     if (weeklyStatus == null) weeklyStatus = new ArrayList<Map<String, String>>();
     if (monthly == null) monthly = new ArrayList<Map<String, String>>();
-    //任务百分比完成率
-    int doneRate = 0;
-    if (taskTotal > 0) { doneRate = (int) Math.round(taskDone * 100.0 / taskTotal); }
+    int doneRate = taskTotal == 0 ? 0 : (int) Math.round(taskDone * 100.0 / taskTotal);
 %>
-<!--打印样式：去除按钮和自定义报表-->
-<style>
-    @media print {
-        body * { visibility: hidden; }
-        #printArea, #printArea * { visibility: visible; }
-        #printArea { position: absolute; left: 0; top: 0; width: 100%; }
-        .print-hide { display: none !important; }
-        .card {border: 1px solid #ddd !important; page-break-inside: avoid; margin-bottom: 10px; }
-    }
-</style>
-<div id="printArea"><!--打印可见区域-->
-    <div style="display: none; text-align: center; margin-bottom: 20px; padding-top: 20px;">
+<div class="page-title">
+    <div>
         <h2>统计报表</h2>
-        <div>打印人：<%= Web.uname(request) %> | 时间：<%= new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date()) %></div>
-    </div>
-    <div class="print-hide" style="height:20px;"></div>
-
-    <div class="page-title print-hide" style="display:flex; justify-content:space-between; align-items:center;">
-        <div>
-            <h2>统计报表</h2>
-        </div>
-        <div>
-            <a class="btn" href="<%= ctx %>/stat?action=export&type=all" style="background:#28a745; color:#fff;">导出统计报表Excel</a>
-            <button class="btn" onclick="window.print()">导出PDF</button>
-        </div>
-    </div>
-
-    <div class="stats" style="display:flex; flex-wrap:wrap; gap:15px; margin-bottom:20px;">
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">项目总数</div><div class="value"><%= projectTotal %></div><div class="hint">预算合计 <%= money(budgetStr) %> 元</div>
-        </div>
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">任务完成率</div><div class="value"><%= doneRate %>%</div><div class="hint"><%= taskDone %> / <%= taskTotal %> 个任务</div>
-        </div>
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">待我审批</div><div class="value"><%= pendingApproval %></div><div class="hint"><a href="<%= ctx %>/approval?action=list" style="color:#007bff; text-decoration:none;">去处理 →</a></div>
-        </div>
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">未缴罚款</div><div class="value"><%= money(String.valueOf(unpaidFine)) %></div><div class="hint">元</div>
-        </div>
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">延时任务数</div><div class="value"><%= delayTaskCount %></div><div class="hint">延期任务未完成</div>
-        </div>
-        <!--超期标红警告-->
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">超期项目数</div><div class="value" style="color:#dc3545;"><%= overdueProjCount %></div><div class="hint">已过截止日期</div>
-        </div>
-        <div class="stat" style="width: calc(25% - 15px); cursor:default;">
-            <div class="label">超期任务数</div><div class="value" style="color:#dc3545;"><%= overdueTaskCount %></div><div class="hint">已过截止日期</div>
-        </div>
-        <div class="stat print-hide" style="width: calc(25% - 15px); display:flex; flex-direction:column; justify-content:center; align-items:center; background:#f8f9fa; border:1px dashed #007bff; cursor:default;">
-            <a class="btn btn-primary" href="<%= ctx %>/stat?action=mydrive" target="_blank" style="margin-bottom:10px;">个人驾驶舱</a>
-            <a class="btn btn-success" href="<%= ctx %>/stat?action=teamdrive" target="_blank">团队驾驶舱</a>
-        </div>
-    </div>
-    <!--比较不同状态项目的数量，按数量从上到下排序，最多的状态状态条占满100%宽度并基于此给其他状态条安排宽度-->
-    <div class="card">
-        <h3>项目状态分布</h3>
-        <% if (projectStatus.isEmpty()) { %><div class="empty">暂无数据</div><% } else {
-        long max = 1;
-        for (int i = 0; i < projectStatus.size(); i++) {
-            try { max = Math.max(max, Long.parseLong(projectStatus.get(i).get("cnt"))); } catch (Exception ignore) { }
-            }
-        for (int i = 0; i < projectStatus.size(); i++) {
-            Map<String, String> r = projectStatus.get(i);
-            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
-            int pct = (int) Math.round(c * 100.0 / max);
-    %>
-        <div class="bar-row">
-            <div class="bar-label"><%= projStatusText(r.get("status")) %></div>
-            <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
-            <div class="bar-num"><%= c %></div>
-        </div>
-        <% } } %>
-    </div>
-
-    <div class="card">
-        <h3>任务状态分布</h3>
-        <% if (taskStatus.isEmpty()) { %><div class="empty">暂无数据</div><% } else {
-        long max = 1;
-        for (int i = 0; i < taskStatus.size(); i++) {
-           try { max = Math.max(max, Long.parseLong(taskStatus.get(i).get("cnt"))); } catch (Exception ignore) { }
-        }
-        for (int i = 0; i < taskStatus.size(); i++) {
-          Map<String, String> r = taskStatus.get(i);
-          long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
-          int pct = (int) Math.round(c * 100.0 / max);
-    %>
-        <div class="bar-row">
-            <div class="bar-label"><%= taskStatusText(r.get("status")) %></div>
-            <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
-            <div class="bar-num"><%= c %></div>
-        </div>
-        <% } } %>
-    </div>
-
-    <div class="card">
-        <h3>周报状态分布</h3>
-        <% if (weeklyStatus.isEmpty()) { %><div class="empty">暂无数据</div><% } else {
-        long max = 1;
-        for (int i = 0; i < weeklyStatus.size(); i++) {
-            try { max = Math.max(max, Long.parseLong(weeklyStatus.get(i).get("cnt"))); } catch (Exception ignore) { }
-        }
-        for (int i = 0; i < weeklyStatus.size(); i++) {
-            Map<String, String> r = weeklyStatus.get(i);
-            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
-            int pct = (int) Math.round(c * 100.0 / max);
-    %>
-        <div class="bar-row">
-            <div class="bar-label"><%= weekStatusText(r.get("status")) %></div>
-            <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
-            <div class="bar-num"><%= c %></div>
-        </div>
-        <% } } %>
-    </div>
-
-    <div class="card">
-        <h3>近 6 个月新增项目</h3>
-        <% if (monthly.isEmpty()) { %><div class="empty">近 6 个月没有新增项目。</div><% } else { %>
-        <table class="grid">
-            <thead><tr><th>月份</th><th>新增项目数</th></tr></thead>
-            <tbody>
-            <% for (int i = 0; i < monthly.size(); i++) {
-                Map<String, String> r = monthly.get(i);
-            %>
-            <tr><td><%= h(r.get("m")) %></td><td><%= h(r.get("cnt")) %></td></tr>
-            <% } %>
-            </tbody>
-        </table>
-        <% } %>
+        <div class="sub">数据按当前用户可见范围统计；图表为纯 CSS 条形图，打印时一并输出。</div>
     </div>
 </div>
 
-<div class="card print-hide">
-    <h3>自定义报表</h3>
-    <form action="<%= ctx %>/stat" method="get" style="display:flex; gap:15px; align-items:center; margin-bottom:15px;">
-        <input type="hidden" name="action" value="custom">
-        <label>维度：
-            <select name="type" id="customTypeSelect" onchange="changeStatusOptions()">
-                <option value="project" <% if ("project".equals(customType)) { %>selected<% } %>>项目报表</option>
-                <option value="task" <% if ("task".equals(customType)) { %>selected<% } %>>任务报表</option>
-            </select>
-        </label>
-        <label>状态：
-            <select name="status" id="customStatusSelect">
-            </select>
-        </label>
-        <!--进行提交-->
-        <button class="btn btn-primary" type="submit">生成并查看</button>
-        <a class="btn" href="<%= ctx %>/stat?action=export&type=custom&customType=<%= customType %>&status=<%= customStatus %>" style="background:#28a745; color:#fff;">导出自定义报表Excel</a>
-    </form>
-    <!--如果查到了数据-->
-    <% if (!customData.isEmpty()) { %>
+<div class="stats">
+    <div class="stat"><div class="label">项目总数</div><div class="value"><%= projectTotal %></div><div class="hint">预算合计 <%= money(String.valueOf(budget)) %> 元</div></div>
+    <div class="stat"><div class="label">任务完成率</div><div class="value"><%= doneRate %>%</div><div class="hint"><%= taskDone %> / <%= taskTotal %> 个任务</div></div>
+    <div class="stat"><div class="label">待我审批</div><div class="value"><%= pendingApproval %></div><div class="hint"><a href="<%= ctx %>/approval?action=list">去处理 →</a></div></div>
+    <div class="stat"><div class="label">未缴罚款</div><div class="value"><%= money(String.valueOf(unpaidFine)) %></div><div class="hint">元</div></div>
+</div>
+
+<div class="card">
+    <h3>项目状态分布</h3>
+    <% if (projectStatus.isEmpty()) { %><div class="empty">暂无数据</div><% } else {
+        long max = 1;
+        for (Map<String, String> r : projectStatus) { try { max = Math.max(max, Long.parseLong(r.get("cnt"))); } catch (Exception ignore) { } }
+        for (Map<String, String> r : projectStatus) {
+            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
+            int pct = (int) Math.round(c * 100.0 / max);
+    %>
+    <div class="bar-row">
+        <div class="bar-label"><%= projStatusText(r.get("status")) %></div>
+        <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
+        <div class="bar-num"><%= c %></div>
+    </div>
+    <% } } %>
+</div>
+
+<div class="card">
+    <h3>任务状态分布</h3>
+    <% if (taskStatus.isEmpty()) { %><div class="empty">暂无数据</div><% } else {
+        long max = 1;
+        for (Map<String, String> r : taskStatus) { try { max = Math.max(max, Long.parseLong(r.get("cnt"))); } catch (Exception ignore) { } }
+        for (Map<String, String> r : taskStatus) {
+            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
+            int pct = (int) Math.round(c * 100.0 / max);
+    %>
+    <div class="bar-row">
+        <div class="bar-label"><%= taskStatusText(r.get("status")) %></div>
+        <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
+        <div class="bar-num"><%= c %></div>
+    </div>
+    <% } } %>
+</div>
+
+<div class="card">
+    <h3>周报状态分布</h3>
+    <% if (weeklyStatus.isEmpty()) { %><div class="empty">暂无数据</div><% } else {
+        long max = 1;
+        for (Map<String, String> r : weeklyStatus) { try { max = Math.max(max, Long.parseLong(r.get("cnt"))); } catch (Exception ignore) { } }
+        for (Map<String, String> r : weeklyStatus) {
+            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
+            int pct = (int) Math.round(c * 100.0 / max);
+    %>
+    <div class="bar-row">
+        <div class="bar-label"><%= weekStatusText(r.get("status")) %></div>
+        <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
+        <div class="bar-num"><%= c %></div>
+    </div>
+    <% } } %>
+</div>
+
+<div class="card">
+    <h3>近 6 个月新增项目</h3>
+    <% if (monthly.isEmpty()) { %>
+    <div class="empty">近 6 个月没有新增项目。</div>
+    <% } else { %>
     <table class="grid">
-        <thead>
-        <tr>
-            <%
-                Map<String, String> first = customData.get(0);//表头
-                java.util.Iterator<String> it = first.keySet().iterator();
-                while (it.hasNext()) {
-                    String key = it.next();
-            %>
-            <th><%= key %></th>
-            <% } %>
-        </tr>
-        </thead>
+        <thead><tr><th>月份</th><th>新增项目数</th></tr></thead>
         <tbody>
-        <% for (int i = 0; i < customData.size(); i++) {//遍历获取数据内容
-            Map<String, String> row = customData.get(i);
-        %>
-        <tr>
-            <%
-                java.util.Iterator<String> valIt = row.values().iterator();
-                while (valIt.hasNext()) {
-                    String val = valIt.next();
-            %>
-            <td><%= h(val) %></td><!--用h防止内容被当成样式-->
-            <% } %>
-        </tr>
+        <% for (Map<String, String> r : monthly) { %>
+        <tr><td><%= h(r.get("m")) %></td><td><%= h(r.get("cnt")) %></td></tr>
         <% } %>
         </tbody>
     </table>
     <% } %>
 </div>
-<script>
-    var currentStatus = "<%= customStatus %>";
-//根据维度更新自定义报表状态下拉框
-    function changeStatusOptions() {
-        var type = document.getElementById("customTypeSelect").value;
-        var statusSelect = document.getElementById("customStatusSelect");
-        statusSelect.innerHTML = "";
-        var optAll = document.createElement("option");
-        optAll.value = "";
-        optAll.text = "全部";
-        statusSelect.appendChild(optAll);
-        var pairs;
-        if (type === "project") {
-            pairs = [
-                ["PENDING",  "待启动"],
-                ["RUNNING",  "进行中"],
-                ["PAUSED",   "暂停"],
-                ["DONE",     "已完成"],
-                ["CANCELED", "已取消"],
-                ["ARCHIVED", "已归档"]
-            ];
-        } else {
-            pairs = [
-                ["TODO",     "待开始"],
-                ["DOING",    "进行中"],
-                ["PAUSED",   "暂停"],
-                ["DONE",     "已完成"],
-                ["CANCELED", "已取消"]
-            ];
-        }
-        //塞进下拉框
-        for (var i = 0; i < pairs.length; i++) {
-            var opt = document.createElement("option");
-            opt.value = pairs[i][0];
-            opt.text  = pairs[i][1];
-            statusSelect.appendChild(opt);
-        }
-        //如果选项的值等于之前保存的当前状态就让下拉框默认选中这个选项
-        for (var i = 0; i < statusSelect.options.length; i++) {
-            if (statusSelect.options[i].value === currentStatus) {
-                statusSelect.selectedIndex = i;
-            }
-        }
-    }
-
-    window.onload = function() {
-        changeStatusOptions();
-    };
-</script>
 <%@ include file="/WEB-INF/inc/foot.jspf" %>

@@ -47,10 +47,15 @@
         <url-pattern>/task</url-pattern>
     </servlet-mapping>
 
-    <!-- 周报 -->
+    <!-- 周报（含附件上传，multipart 配置与类上的 @MultipartConfig 保持一致） -->
     <servlet>
         <servlet-name>weekly</servlet-name>
         <servlet-class>pm.web.WeeklyServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>20971520</max-file-size>
+            <max-request-size>26214400</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
     </servlet>
     <servlet-mapping>
         <servlet-name>weekly</servlet-name>

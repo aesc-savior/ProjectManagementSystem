@@ -51,6 +51,11 @@ public class WeeklyServlet extends HttpServlet {
         boolean all = Web.isAdmin(req);
 
         if ("addForm".equals(action)) {
+            // 查看者只读：直接访问 URL 也不允许进入填报页
+            if (Web.isViewer(req)) {
+                redirect(req, resp, "/weekly?action=list", "查看者角色不能填写周报");
+                return;
+            }
             String projectId = Web.p(req, "projectId");
             if (projectId.isEmpty()) {
                 List<Map<String, String>> projects = ProjectDao.forSelect(uid, all);
@@ -73,6 +78,15 @@ public class WeeklyServlet extends HttpServlet {
             Map<String, String> row = WeeklyDao.get(Web.p(req, "id"));
             if (row == null || !ProjectDao.canView(row.get("project_id"), uid, all)) {
                 redirect(req, resp, "/weekly?action=list", "周报不存在或没有权限");
+                return;
+            }
+            // 只有作者本人可进入编辑（系统管理员保留应急处理权限）；其他人要改由项目经理退回
+            if (!uid.equals(row.get("user_id")) && !all) {
+                redirect(req, resp, "/weekly?action=list", "只能编辑自己的周报");
+                return;
+            }
+            if (Web.isViewer(req)) {
+                redirect(req, resp, "/weekly?action=list", "查看者角色不能修改周报");
                 return;
             }
             req.setAttribute("row", row);
@@ -158,6 +172,8 @@ public class WeeklyServlet extends HttpServlet {
         req.setAttribute("projects", ProjectDao.forSelect(uid, all));
         req.setAttribute("users", UserDao.activeUsers());
         req.setAttribute("currentWeek", WeeklyDao.currentWeek());
+        // 一次性查出本人有权审核的项目，避免列表每行再查库（原来 12 行 ≈ 25 次查询）
+        req.setAttribute("managedIds", ProjectDao.managedIds(uid, Web.role(req), all));
         req.getRequestDispatcher("/weekly/list.jsp").forward(req, resp);
     }
 
@@ -173,19 +189,46 @@ public class WeeklyServlet extends HttpServlet {
         if ("save".equals(action)) {
             String projectId = Web.p(req, "projectId");
             String weekNo = Web.p(req, "weekNo");
+            if (Web.isViewer(req)) {
+                redirect(req, resp, "/weekly?action=list", "查看者角色不能填写周报");
+                return;
+            }
             if (!ProjectDao.canView(projectId, uid, all)) {
                 redirect(req, resp, "/weekly?action=list", "没有该项目权限");
                 return;
             }
-            if (!weekNo.matches("\\d{4}-W\\d{2}")) {
-                redirect(req, resp, "/weekly?action=list", "周次格式应为 2026-W46");
+            if (!weekNo.matches("\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])")) {
+                redirect(req, resp, "/weekly?action=list", "周次格式应为 2026-W46（周序号 01~53）");
                 return;
+            }
+            // “本周完成”在页面上标了必填，服务端必须同样校验，否则能提交空白周报
+            if (Web.p(req, "done").isEmpty()) {
+                redirect(req, resp, "/weekly?action=list", "请填写「本周完成」");
+                return;
+            }
+            String hoursText = Web.p(req, "hours");
+            if (!hoursText.isEmpty()) {
+                try {
+                    double hv = Double.parseDouble(hoursText);
+                    if (hv < 0 || hv > 168) {
+                        redirect(req, resp, "/weekly?action=list", "工时应在 0~168 小时之间");
+                        return;
+                    }
+                } catch (NumberFormatException e) {
+                    redirect(req, resp, "/weekly?action=list", "工时必须是数字");
+                    return;
+                }
             }
             // 已提交/已审核的周报不允许直接改写（PM-032）
             if (!id.isEmpty()) {
                 Map<String, String> old = WeeklyDao.get(id);
                 if (old == null) {
                     redirect(req, resp, "/weekly?action=list", "周报不存在");
+                    return;
+                }
+                // 关键：编辑只能改自己的，否则同项目任一成员可覆盖他人草稿（管理员保留应急权限）
+                if (!uid.equals(old.get("user_id")) && !all) {
+                    redirect(req, resp, "/weekly?action=list", "只能修改自己的周报");
                     return;
                 }
                 String st = old.get("status");
@@ -195,8 +238,12 @@ public class WeeklyServlet extends HttpServlet {
                 }
             }
             String userId = uid;
-            if (Web.isPm(req) && DbId(Web.p(req, "userId"))) {
-                userId = Web.p(req, "userId");
+            if (DbId(id)) {
+                // 编辑已有周报时，唯一性要按“作者”判断，管理员代改才不会误判成自己的周报
+                Map<String, String> ownerRow = WeeklyDao.get(id);
+                if (ownerRow != null && DbId(ownerRow.get("user_id"))) {
+                    userId = ownerRow.get("user_id");
+                }
             }
             if (WeeklyDao.exists(projectId, userId, weekNo, id)) {
                 redirect(req, resp, "/weekly?action=list", "该成员这一周已经有一份周报了");
@@ -211,10 +258,16 @@ public class WeeklyServlet extends HttpServlet {
             p.put("issue", Web.p(req, "issue"));
             p.put("hours", Web.p(req, "hours"));
             String savedId = WeeklyDao.save(id, p);
-            handleAttach(req, savedId, uid);
+            if (savedId == null) {
+                // 状态刚被改（另一个标签页提交/审核）或撞了唯一键，不能再假装成功
+                redirect(req, resp, "/weekly?action=list", "保存失败：该周报状态已变更或同周已有记录，请刷新后重试");
+                return;
+            }
+            String attachErr = handleAttach(req, savedId, uid);
             LogDao.write(uid, Web.uname(req), id.isEmpty() ? "ADD" : "UPDATE", "weekly:" + savedId,
                     "保存周报：" + weekNo + "，工时 " + Web.p(req, "hours"), Web.ip(req));
-            redirect(req, resp, "/weekly?action=editForm&id=" + savedId, "保存成功");
+            String msg = attachErr == null ? "保存成功" : "周报已保存，但附件未上传：" + attachErr;
+            redirect(req, resp, "/weekly?action=editForm&id=" + savedId, msg);
         } else if ("submit".equals(action)) {
             Map<String, String> w = WeeklyDao.get(id);
             if (w == null || !uid.equals(w.get("user_id"))) {
@@ -223,6 +276,10 @@ public class WeeklyServlet extends HttpServlet {
             }
             if (!("DRAFT".equals(w.get("status")) || "REJECTED".equals(w.get("status")))) {
                 redirect(req, resp, "/weekly?action=list", "当前状态不可提交");
+                return;
+            }
+            if (w.get("done_text") == null || w.get("done_text").trim().isEmpty()) {
+                redirect(req, resp, "/weekly?action=editForm&id=" + id, "请先填写「本周完成」再提交");
                 return;
             }
             WeeklyDao.submit(id);
@@ -248,6 +305,16 @@ public class WeeklyServlet extends HttpServlet {
                 redirect(req, resp, "/weekly?action=list", "只有项目经理可以审核");
                 return;
             }
+            // 已审核不允许退回重审，否则“已审核锁定”形同虚设
+            if (!"SUBMITTED".equals(w.get("status"))) {
+                redirect(req, resp, "/weekly?action=list", "只有「已提交」状态的周报可以审核");
+                return;
+            }
+            // 自己写的自己审，审计上无效
+            if (uid.equals(w.get("user_id"))) {
+                redirect(req, resp, "/weekly?action=list", "不能审核自己提交的周报");
+                return;
+            }
             boolean pass = "approve".equals(Web.p(req, "decision"));
             String review = Web.p(req, "review");
             // 退回必须填写理由（PM-033）
@@ -255,15 +322,44 @@ public class WeeklyServlet extends HttpServlet {
                 redirect(req, resp, "/weekly?action=list", "退回必须填写理由");
                 return;
             }
-            int score = Web.i(req, "score", 0);
-            if (score < 0 || score > 100) {
-                redirect(req, resp, "/weekly?action=list", "评分应在 0~100 之间");
+            String scoreText = Web.p(req, "score");
+            if (!scoreText.isEmpty()) {
+                try {
+                    int score = Integer.parseInt(scoreText);
+                    if (score < 0 || score > 100) {
+                        redirect(req, resp, "/weekly?action=list", "评分应在 0~100 之间");
+                        return;
+                    }
+                } catch (NumberFormatException e) {
+                    redirect(req, resp, "/weekly?action=list", "评分必须是整数");
+                    return;
+                }
+            }
+            if (!WeeklyDao.review(id, pass, review, scoreText, Web.uname(req))) {
+                redirect(req, resp, "/weekly?action=list", "审核失败：该周报状态已变更，请刷新后重试");
                 return;
             }
-            WeeklyDao.review(id, pass, review, score, Web.uname(req));
             LogDao.write(uid, Web.uname(req), pass ? "APPROVE" : "REJECT", "weekly:" + id,
                     (pass ? "审核通过" : "退回周报：" + review), Web.ip(req));
             redirect(req, resp, "/weekly?action=list", pass ? "审核完成" : "已退回");
+        } else if ("delete".equals(action)) {
+            Map<String, String> w = WeeklyDao.get(id);
+            if (w == null || !uid.equals(w.get("user_id"))) {
+                redirect(req, resp, "/weekly?action=list", "只能删除自己的周报");
+                return;
+            }
+            if (!("DRAFT".equals(w.get("status")) || "REJECTED".equals(w.get("status")))) {
+                redirect(req, resp, "/weekly?action=list", "只有草稿或退回态可以删除");
+                return;
+            }
+            deleteAttachFile(w);
+            if (WeeklyDao.delete(id)) {
+                LogDao.write(uid, Web.uname(req), "DELETE", "weekly:" + id,
+                        "删除周报：" + w.get("week_no"), Web.ip(req));
+                redirect(req, resp, "/weekly?action=list", "周报已删除");
+            } else {
+                redirect(req, resp, "/weekly?action=list", "删除失败：状态已变更");
+            }
         } else if ("deleteAttach".equals(action)) {
             Map<String, String> w = WeeklyDao.get(id);
             if (w == null || !uid.equals(w.get("user_id"))) {
@@ -274,6 +370,7 @@ public class WeeklyServlet extends HttpServlet {
                 redirect(req, resp, "/weekly?action=list", "已提交的周报不可删除附件");
                 return;
             }
+            deleteAttachFile(w);
             WeeklyDao.clearAttach(id);
             LogDao.write(uid, Web.uname(req), "DELETE", "weekly:" + id, "删除周报附件", Web.ip(req));
             redirect(req, resp, "/weekly?action=editForm&id=" + id, "附件已删除");
@@ -286,38 +383,50 @@ public class WeeklyServlet extends HttpServlet {
             if (!weekNo.matches("\\d{4}-W\\d{2}")) {
                 weekNo = WeeklyDao.currentWeek();
             }
-            int sent = remindMissing(weekNo, Web.p(req, "projectId"), uid, all, Web.uname(req));
+            String remindProject = Web.p(req, "projectId");
+            // 指定项目时必须真的能管这个项目，不能靠“全局角色是 PM”就催别人的项目
+            if (DbId(remindProject)
+                    && !ProjectDao.canManage(remindProject, uid, Web.role(req), all)) {
+                redirect(req, resp, "/weekly?action=list", "只能对本人负责的项目发起催交");
+                return;
+            }
+            int sent = remindMissing(weekNo, remindProject, uid, all, Web.uname(req));
             LogDao.write(uid, Web.uname(req), "REMIND", "weekly:" + weekNo,
-                    "发起周报催交，覆盖 " + sent + " 人", Web.ip(req));
-            redirect(req, resp, "/weekly?action=stat&weekNo=" + weekNo, "已生成 " + sent + " 条催交提醒");
+                    "发起周报催交，新建 " + sent + " 条提醒", Web.ip(req));
+            redirect(req, resp, "/weekly?action=stat&weekNo=" + weekNo,
+                    sent > 0 ? "已新建 " + sent + " 条催交提醒" : "今日已催交过，未重复发送");
         } else {
             resp.sendRedirect(ctx + "/weekly?action=list");
         }
     }
 
     // 催交：给未交成员与项目经理各生成一条站内提醒（PM-038）
+    // 返回值是“本次真正新建的提醒条数”，去重命中的不计入，避免提示条数虚高
     public static int remindMissing(String weekNo, String projectId, String operator,
                                     boolean all, String operatorName) {
         List<Map<String, String>> missing = WeeklyDao.missing(projectId, weekNo, operator, all);
         int sent = 0;
         StringBuilder summary = new StringBuilder();
         for (Map<String, String> m : missing) {
-            String title = "周报待提交提醒 " + weekNo;
+            // 标题带上项目编号：同一个人在多项目未交时，才不会被“同标题去重”吞掉后面的提醒
+            String title = "周报待提交提醒 " + weekNo + " · " + m.get("project_no");
             String content = "项目 " + m.get("project_no") + "（" + m.get("project_name") + "）"
-                    + weekNo + " 周报尚未提交，请在本周五 18:00 前完成。";
+                    + weekNo + " 周报尚未提交，请尽快完成并提交。";
             long rid = RemindDao.add(m.get("user_id"), m.get("user_name"), "WEEKLY", title, content,
                     "/weekly?action=addForm&projectId=" + m.get("project_id"));
             if (rid > 0) {
                 String[] r = WeChatNotifier.send(title, content);
                 RemindDao.markWeChat(rid, r[0], r[1]);
+                sent++;
             }
-            sent++;
             summary.append(m.get("user_name")).append("(").append(m.get("project_no")).append(") ");
         }
         if (sent > 0) {
+            String scope = missing.isEmpty() ? "全部项目"
+                    : missing.get(0).get("project_no") + (missing.size() > 1 ? " 等" : "");
+            String t = "催交汇总 " + weekNo + " · " + scope;
+            String c = "本周共有 " + sent + " 人次未提交周报：" + summary;
             for (Map<String, String> mgr : RemindDao.managers()) {
-                String t = "催交汇总 " + weekNo;
-                String c = "本周共有 " + sent + " 人未提交周报：" + summary;
                 long rid = RemindDao.add(mgr.get("id"), mgr.get("user_name"), "WEEKLY",
                         t, c, "/weekly?action=stat&weekNo=" + weekNo);
                 if (rid > 0) {
@@ -329,24 +438,25 @@ public class WeeklyServlet extends HttpServlet {
         return sent;
     }
 
-    // 附件
-    private void handleAttach(HttpServletRequest req, String weeklyId, String uid)
+    // 附件上传：返回 null 表示成功，否则返回给用户看的原因
+    // 原来所有失败分支都直接 return，页面照样提示“保存成功”，用户以为传上去了
+    private String handleAttach(HttpServletRequest req, String weeklyId, String uid)
             throws IOException, ServletException {
         if (weeklyId == null || weeklyId.isEmpty()) {
-            return;
+            return null;
         }
         Part part;
         try {
             part = req.getPart("file");
         } catch (Exception e) {
-            return;
+            return "服务器未启用文件上传（缺少 multipart 配置）";
         }
         if (part == null || part.getSize() <= 0) {
-            return;
+            return null;
         }
         String original = part.getSubmittedFileName();
         if (original == null || original.trim().isEmpty()) {
-            return;
+            return null;
         }
         original = original.replace("\\", "/");
         if (original.contains("/")) {
@@ -365,13 +475,13 @@ public class WeeklyServlet extends HttpServlet {
             }
         }
         if (!ok) {
-            return;
+            return "文件类型不支持，仅允许 " + String.join("/", ALLOWED_EXT);
         }
         String dir = Conf.get("pm.upload.dir", "PM_UPLOAD_DIR",
                 System.getProperty("java.io.tmpdir") + File.separator + "pm-upload");
         File folder = new File(dir, "weekly");
         if (!folder.exists() && !folder.mkdirs()) {
-            return;
+            return "上传目录不可写：" + folder.getAbsolutePath();
         }
         String store = UUID.randomUUID().toString().replace("-", "") + "." + ext;
         File target = new File(folder, store);
@@ -381,10 +491,39 @@ public class WeeklyServlet extends HttpServlet {
             while ((len = in.read(buf)) > 0) {
                 out.write(buf, 0, len);
             }
+        } catch (IOException e) {
+            return "文件写入失败：" + e.getMessage();
         }
-        // 只存相对文件名，避免 Windows 反斜杠入库被当作转义符
+        // 覆盖上传时把旧文件删掉，否则 upload/weekly 会一直堆孤儿文件
+        Map<String, String> old = WeeklyDao.get(weeklyId);
         WeeklyDao.updateAttach(weeklyId, original, "weekly/" + store, part.getSize());
-        LogDao.write(uid, "", "UPLOAD", "weekly:" + weeklyId, "上传周报附件：" + original, "");
+        if (old != null) {
+            String oldPath = old.get("attach_path");
+            if (oldPath != null && !oldPath.trim().isEmpty() && !oldPath.equals("weekly/" + store)) {
+                deleteStoredFile(oldPath);
+            }
+        }
+        LogDao.write(uid, Web.uname(req), "UPLOAD", "weekly:" + weeklyId, "上传周报附件：" + original, "");
+        return null;
+    }
+
+    // 按库里存的相对路径删物理文件（删除附件、覆盖上传、删除周报时共用）
+    private void deleteStoredFile(String relPath) {
+        if (relPath == null || relPath.trim().isEmpty()) {
+            return;
+        }
+        String dir = Conf.get("pm.upload.dir", "PM_UPLOAD_DIR",
+                System.getProperty("java.io.tmpdir") + File.separator + "pm-upload");
+        File f = new File(dir, relPath.replace("\\", "/"));
+        if (f.isFile() && !f.delete()) {
+            f.deleteOnExit();
+        }
+    }
+
+    private void deleteAttachFile(Map<String, String> row) {
+        if (row != null) {
+            deleteStoredFile(row.get("attach_path"));
+        }
     }
 
     private void downloadAttach(HttpServletRequest req, HttpServletResponse resp, String uid, boolean all)
@@ -406,14 +545,29 @@ public class WeeklyServlet extends HttpServlet {
             resp.sendError(404, "附件文件不存在");
             return;
         }
-        String ext = row.get("attach_name");
-        int dot = ext == null ? -1 : ext.lastIndexOf('.');
-        String suffix = dot > -1 ? ext.substring(dot + 1) : "";
-        String name = WeeklyDao.fileName(row.get("project_no"), row.get("week_no"),
-                row.get("user_name"), 1, suffix);
+        // 下载附件时优先用上传时的原始文件名（attach_name）
+        String original = row.get("attach_name");
+        if (original == null) {
+            original = "";
+        }
+        original = original.replace("\\", "/");
+        if (original.contains("/")) {
+            original = original.substring(original.lastIndexOf('/') + 1);
+        }
+        original = original.replace("\"", "").replace("\r", "").replace("\n", "").trim();
+        String suffix = "";
+        int dot = original.lastIndexOf('.');
+        if (dot > -1) {
+            suffix = original.substring(dot + 1);
+        }
+        if (original.isEmpty()) {
+            original = WeeklyDao.fileName(row.get("project_no"), row.get("week_no"),
+                    row.get("user_name"), 1, suffix);
+        }
+        String fallback = "weekly" + (suffix.isEmpty() ? "" : "." + suffix);
         resp.setContentType("application/octet-stream");
-        resp.setHeader("Content-Disposition", "attachment; filename=\"attach." + suffix + "\"; filename*=UTF-8''"
-                + URLEncoder.encode(name, "UTF-8").replace("+", "%20"));
+        resp.setHeader("Content-Disposition", "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''"
+                + URLEncoder.encode(original, "UTF-8").replace("+", "%20"));
         try (InputStream in = new FileInputStream(file); OutputStream out = resp.getOutputStream()) {
             byte[] buf = new byte[8192];
             int len;
@@ -421,7 +575,7 @@ public class WeeklyServlet extends HttpServlet {
                 out.write(buf, 0, len);
             }
         }
-        LogDao.write(uid, Web.uname(req), "DOWNLOAD", "weekly:" + row.get("id"), "下载周报附件：" + name, "");
+        LogDao.write(uid, Web.uname(req), "DOWNLOAD", "weekly:" + row.get("id"), "下载周报附件：" + original, "");
     }
 
     // 导出
@@ -445,7 +599,10 @@ public class WeeklyServlet extends HttpServlet {
         }
         String name = "周报清单-" + new SimpleDateFormat("yyyyMMdd").format(new Date()) + ".xlsx";
         XlsxUtil.download(resp, name, "周报清单", headers, data);
-        LogDao.write(uid, Web.uname(req), "EXPORT", "weekly:list", "导出周报清单 " + rows.size() + " 条（xlsx）", "");
+        String note = rows.size() >= WeeklyDao.EXPORT_LIMIT
+                ? "（已达导出上限 " + WeeklyDao.EXPORT_LIMIT + " 条，结果可能被截断）" : "";
+        LogDao.write(uid, Web.uname(req), "EXPORT", "weekly:list",
+                "导出周报清单 " + rows.size() + " 条（xlsx）" + note, "");
     }
 
     private void exportMissing(HttpServletRequest req, HttpServletResponse resp, String uid, boolean all)
@@ -523,7 +680,7 @@ public class WeeklyServlet extends HttpServlet {
                 + "h3{font-size:12pt;margin:16px 0 6px}p{white-space:pre-wrap}</style></head><body>");
         w.println("<h2>项目周报</h2>");
         w.println("<table>");
-        w.println("<tr><th>项目编号</th><td>" + esc(r.get("project_no")) + "</th><th>项目名称</th><td>"
+        w.println("<tr><th>项目编号</th><td>" + esc(r.get("project_no")) + "</td><th>项目名称</th><td>"
                 + esc(r.get("project_name")) + "</td></tr>");
         w.println("<tr><th>提交人</th><td>" + esc(r.get("user_name")) + "</td><th>周次</th><td>"
                 + esc(r.get("week_no")) + "</td></tr>");

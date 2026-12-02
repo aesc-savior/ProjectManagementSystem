@@ -41,5 +41,5 @@
   </view>
 
   <mp-loadmore loading="{{loading}}" hasMore="{{hasMore}}" total="{{total}}" />
-  <view class="hint center mt16">罚款规则：项目超期 100 元/天，由项目负责人承担</view>
+  <view class="hint center mt16">罚款规则：项目超期 {{perDay}} 元/天，由项目负责人承担</view>
 </view>

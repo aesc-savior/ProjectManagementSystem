@@ -103,6 +103,24 @@ const FINES = [
   }
 ]
 
+const REMINDS = [
+  {
+    id: '1', type: 'APPROVAL', title: '延期申请已通过',
+    content: '任务「入库单批量导入」的截止日由 2026-11-20 改为 2026-11-25',
+    targetUrl: '/approval?action=list&id=1', readFlag: '0', createTime: '2026-11-19 15:20:00'
+  },
+  {
+    id: '2', type: 'APPROVAL', title: '延期申请被驳回',
+    content: '任务「库存水位预警」的延期申请被驳回，意见：本周必须交付，先做核心功能',
+    targetUrl: '/approval?action=list&id=2', readFlag: '0', createTime: '2026-11-18 10:05:00'
+  },
+  {
+    id: '3', type: 'WEEKLY', title: '周报待提交',
+    content: '第 12 周周报还没提交，请在周五 18:00 前填报',
+    targetUrl: '/weekly?action=list', readFlag: '1', createTime: '2026-11-17 09:00:00'
+  }
+]
+
 function page(rows, query) {
   const p = Number(query.page || 1)
   const s = Number(query.size || 10)
@@ -270,6 +288,27 @@ function handle(method, path, data) {
       rows = rows.filter((f) => f.status === q.status)
     }
     return delay(page(rows, q))
+  }
+
+  if (seg[0] === 'reminds') {
+    if (seg[1] === 'readAll') {
+      REMINDS.forEach((r) => { r.readFlag = '1' })
+      return delay({ unread: 0 })
+    }
+    if (seg[1] && seg[2] === 'read') {
+      const r = byId(REMINDS, seg[1])
+      if (r) {
+        r.readFlag = '1'
+      }
+      return delay({ read: true, unread: REMINDS.filter((x) => x.readFlag === '0').length })
+    }
+    let rows = REMINDS
+    if (q.onlyUnread) {
+      rows = rows.filter((r) => r.readFlag === '0')
+    }
+    const body = page(rows, q)
+    body.unread = REMINDS.filter((r) => r.readFlag === '0').length
+    return delay(body)
   }
 
   return Promise.reject(new Error('离线模式未实现的接口：' + method + ' ' + path))

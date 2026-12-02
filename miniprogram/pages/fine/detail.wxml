@@ -19,7 +19,7 @@
     <view class="card-title">罚款说明</view>
     <view class="reason">{{fine.reason}}</view>
     <view class="divider"></view>
-    <view class="hint">计费规则：项目超期天数 × 100 元/天，由项目负责人承担。</view>
+    <view class="hint">计费规则：项目超期天数 × {{perDay}} 元/天，由项目负责人承担。</view>
   </view>
 
   <view class="footer-space" wx:if="{{canPay}}"></view>

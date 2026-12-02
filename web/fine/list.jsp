@@ -8,13 +8,18 @@
     List<Map<String, String>> overdue = (List<Map<String, String>>) request.getAttribute("overdue");
     if (overdue == null) overdue = new ArrayList<Map<String, String>>();
     long unpaid = request.getAttribute("unpaid") == null ? 0 : (Long) request.getAttribute("unpaid");
+    java.util.Set<String> unpaidIds = (java.util.Set<String>) request.getAttribute("unpaidIds");
+    if (unpaidIds == null) unpaidIds = new java.util.HashSet<String>();
     String uid = (String) session.getAttribute("uid");
 %>
 <div class="page-title">
     <div>
         <h2>延期罚款</h2>
-        <div class="sub">项目超期按 <%= FineDao.PER_DAY %> 元/天生成罚款单，罚款对象为项目经理；支付为模拟微信支付。</div>
+        <div class="sub">项目超期按 <b><%= FineDao.perDay() %></b> 元/天生成罚款单，罚款对象为项目经理；支付为模拟微信支付。</div>
     </div>
+    <% if (isPm) { %>
+    <a class="btn" href="<%= ctx %>/fine?action=rule">罚则设置</a>
+    <% } %>
 </div>
 
 <div class="stats">
@@ -35,7 +40,14 @@
     </div>
 </div>
 
-<% if (isPm && !overdue.isEmpty()) { %>
+<%
+    // 已经有未缴罚款单的项目不再出现在下拉里，避免反复提交同一个项目
+    List<Map<String, String>> canGen = new ArrayList<Map<String, String>>();
+    for (Map<String, String> p : overdue) {
+        if (!unpaidIds.contains(p.get("id"))) canGen.add(p);
+    }
+%>
+<% if (isPm && !canGen.isEmpty()) { %>
 <div class="card">
     <h3>生成罚款单</h3>
     <form class="flex" method="post" action="<%= ctx %>/fine?action=generate"
@@ -43,7 +55,7 @@
         <div class="field grow">
             <label>超期项目</label>
             <select name="projectId">
-                <% for (Map<String, String> p : overdue) { %>
+                <% for (Map<String, String> p : canGen) { %>
                 <option value="<%= p.get("id") %>"><%= h(p.get("project_no")) %>　<%= h(p.get("name")) %>（截止 <%= h(p.get("end_date")) %>）</option>
                 <% } %>
             </select>
@@ -54,6 +66,11 @@
         </div>
     </form>
 </div>
+<% } else if (isPm && !overdue.isEmpty()) { %>
+<div class="card">
+    <h3>生成罚款单</h3>
+    <div class="empty">当前超期项目都已有未缴罚款单，先缴纳后才能再开单。</div>
+</div>
 <% } %>
 
 <div class="card">
@@ -61,7 +78,7 @@
     <div class="empty">还没有罚款记录。</div>
     <% } else { %>
     <table class="grid">
-        <thead><tr><th>项目</th><th>被罚人</th><th>金额</th><th>原因</th><th>状态</th><th>支付时间</th><th>操作</th></tr></thead>
+        <thead><tr><th>项目</th><th>被罚人</th><th>金额</th><th>超期截止日</th><th>原因</th><th>状态</th><th>支付时间</th><th>操作</th></tr></thead>
         <tbody>
         <% for (Map<String, String> r : rows) {
             boolean canPay = isAdmin || uid.equals(r.get("user_id"));
@@ -70,6 +87,7 @@
             <td><a href="<%= ctx %>/project?action=view&id=<%= r.get("project_id") %>"><%= h(r.get("project_name")) %></a></td>
             <td><%= h(r.get("user_name")) %></td>
             <td><b><%= money(r.get("amount")) %></b> 元</td>
+            <td class="nowrap"><%= r.get("due_date").isEmpty() ? "—" : h(r.get("due_date")) %></td>
             <td><%= h(r.get("reason")) %></td>
             <td><span class="<%= fineBadge(r.get("status")) %>"><%= fineText(r.get("status")) %></span></td>
             <td class="nowrap"><%= h(r.get("pay_time")) %></td>

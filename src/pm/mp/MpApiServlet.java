@@ -4,6 +4,7 @@ import pm.dao.ApprovalDao;
 import pm.dao.Db;
 import pm.dao.FineDao;
 import pm.dao.LogDao;
+import pm.dao.RemindDao;
 import pm.dao.UserDao;
 
 import jakarta.servlet.annotation.WebServlet;
@@ -14,6 +15,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +41,7 @@ import java.util.Map;
  * GET  /approvals/{id}
  * GET  /fines?status=UNPAID|PAID&page&size
  * GET  /fines/{id}
+ * GET  /reminds?onlyUnread&type&page&size   消息中心（含未读数）
  *
  * POST /auth/login                {code}
  * POST /auth/bind                 {code, loginId, password}
@@ -47,6 +51,8 @@ import java.util.Map;
  * POST /notices/{id}/sign
  * POST /approvals/{id}/decide     {pass, opinion}
  * POST /fines/{id}/pay
+ * POST /reminds/{id}/read         单条已读
+ * POST /reminds/readAll           全部已读
  * POST /upload                    multipart，见 MpUploadServlet
  * ────────────────────────────────────────────────────────────
  */
@@ -77,7 +83,7 @@ public class MpApiServlet extends HttpServlet {
         if ("config".equals(head)) {
             ok(resp, Json.obj()
                     .put("mock", WxApi.isMock())
-                    .put("finePerDay", (long) FineDao.PER_DAY)
+                    .put("finePerDay", (long) FineDao.perDay())
                     .put("tokenDays", (long) MpDao.TOKEN_DAYS)
                     .put("maxUploadMb", (long) MpUploadServlet.MAX_MB)
                     .put("serverTime", Db.now()));
@@ -109,6 +115,10 @@ public class MpApiServlet extends HttpServlet {
         }
         if ("fines".equals(head)) {
             fines(req, resp, id);
+            return;
+        }
+        if ("reminds".equals(head)) {
+            reminds(req, resp);
             return;
         }
         fail(resp, 404, 404, "接口不存在：" + req.getPathInfo());
@@ -159,12 +169,25 @@ public class MpApiServlet extends HttpServlet {
             return;
         }
 
+        // 消息中心：/reminds/readAll 全部标记已读（不写日志，读了就点，太碎）
+        if (seg.length == 2 && "reminds".equals(seg[0]) && "readAll".equals(seg[1])) {
+            RemindDao.markAllRead(uid(req));
+            ok(resp, Json.obj().put("unread", 0L));
+            return;
+        }
+
         // 写操作：/资源/{id}/动作
         if (seg.length >= 3) {
             String head = seg[0];
             String id = seg[1];
             String action = seg[2];
 
+            if ("reminds".equals(head) && "read".equals(action)) {
+                RemindDao.markRead(id, uid(req));
+                ok(resp, Json.obj().put("read", true)
+                        .put("unread", (long) RemindDao.unreadCount(uid(req))));
+                return;
+            }
             if ("tasks".equals(head) && "progress".equals(action)) {
                 String error = MpQuery.updateProgress(id, intParam(req, "progress", -1),
                         param(req, "actualHours"), uid(req), all(req));
@@ -343,8 +366,49 @@ public class MpApiServlet extends HttpServlet {
         paged(resp, rows, FineDao.count(uid(req), all(req), status), page, size);
     }
 
+    // 消息中心（PM-119）。RemindDao.list 已带 limit 100 且不支持 offset，
+    // 这里在内存里按页切片，保持与其它列表接口一致的 page/size/total/hasMore 契约
+    private void reminds(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String me = uid(req);
+        boolean onlyUnread = boolParam(req, "onlyUnread", false);
+        int page = Math.max(1, intParam(req, "page", 1));
+        int size = size(req);
+
+        List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+        for (Map<String, String> r : RemindDao.list(me, param(req, "type"))) {
+            if (onlyUnread && !"0".equals(r.get("read_flag"))) {
+                continue;
+            }
+            rows.add(remindJson(r));
+        }
+        long total = rows.size();
+        int from = Math.min((page - 1) * size, rows.size());
+        int to = Math.min(from + size, rows.size());
+        ok(resp, Json.obj()
+                .put("page", (long) page)
+                .put("size", (long) size)
+                .put("total", total)
+                .put("hasMore", (long) page * size < total)
+                .put("unread", (long) RemindDao.unreadCount(me))
+                .putRows("list", rows.subList(from, to)));
+    }
+
+    private Map<String, String> remindJson(Map<String, String> r) {
+        Map<String, String> m = new LinkedHashMap<String, String>();
+        m.put("id", r.get("id"));
+        m.put("type", r.get("type"));
+        m.put("title", r.get("title"));
+        m.put("content", r.get("content") == null ? "" : r.get("content"));
+        m.put("targetUrl", r.get("target_url") == null ? "" : r.get("target_url"));
+        m.put("readFlag", "0".equals(r.get("read_flag")) ? "0" : "1");
+        m.put("createTime", r.get("create_time"));
+        return m;
+    }
+
     private Json statsJson(HttpServletRequest req) {
         Map<String, Object> s = MpQuery.overview(uid(req), all(req));
+        // 消息未读数放在这里返回，「我的」页的入口红点直接复用，省一次请求
+        s.put("remindUnread", RemindDao.unreadCount(uid(req)));
         Json data = Json.obj();
         for (Map.Entry<String, Object> e : s.entrySet()) {
             Object v = e.getValue();

@@ -92,12 +92,14 @@ public class Db {
         }
     }
 
-    // SQL 里的单引号转义，课程项目够用，正式项目该换 PreparedStatement
+    // SQL 字面量转义。MySQL 默认把反斜杠当转义符，必须先转义反斜杠再转义单引号，
+    // 否则正文以 “\” 结尾会吃掉收尾引号（语句报错，甚至可被拼出注入）。
+    // 课程项目够用，正式项目该换 PreparedStatement。
     public static String esc(String s) {
         if (s == null) {
             return "";
         }
-        return s.trim().replace("'", "''");
+        return s.trim().replace("\\", "\\\\").replace("'", "''");
     }
 
     public static long insert(String sql) {
