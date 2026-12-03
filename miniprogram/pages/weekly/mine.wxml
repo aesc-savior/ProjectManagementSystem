@@ -1,0 +1,62 @@
+<view class="page">
+  <view class="week-tip" wx:if="{{weekNo}}">
+    <text>只看 {{weekNo}}</text>
+    <text class="clear" bindtap="clearWeek">查看全部 ›</text>
+  </view>
+
+  <view class="tabs">
+    <view wx:for="{{tabs}}" wx:key="key" class="tab {{status === item.key ? 'active' : ''}}"
+          data-key="{{item.key}}" bindtap="onTab">{{item.text}}</view>
+  </view>
+
+  <block wx:if="{{loaded && !list.length}}">
+    <mp-empty text="{{error ? '加载失败' : '还没有周报记录'}}" sub="{{error}}"
+              action="{{error ? '重试' : ''}}" bind:action="resetList" />
+  </block>
+
+  <view class="item" wx:for="{{list}}" wx:key="id" data-id="{{item.id}}" bindtap="onToggle">
+    <view class="item-top">
+      <view class="item-title">{{item.projectName}}</view>
+      <mp-tag text="{{item.statusText}}" type="{{item.statusType}}" />
+    </view>
+
+    <view class="item-meta">
+      <text>{{item.weekNo}}</text>
+      <text>{{item.projectNo}}</text>
+      <text wx:if="{{item.hours}}">{{item.hours}} 工时</text>
+      <text wx:if="{{item.timeText}}">{{item.timeText}}</text>
+    </view>
+
+    <view class="brief" wx:if="{{!item.open}}">{{item.doneText || '（未填写本周完成情况）'}}</view>
+
+    <view class="detail" wx:if="{{item.open}}">
+      <view class="d-block">
+        <view class="d-lbl">本周完成</view>
+        <view class="d-txt">{{item.doneText || '—'}}</view>
+      </view>
+      <view class="d-block">
+        <view class="d-lbl">下周计划</view>
+        <view class="d-txt">{{item.planText || '—'}}</view>
+      </view>
+      <view class="d-block" wx:if="{{item.issueText}}">
+        <view class="d-lbl">问题风险</view>
+        <view class="d-txt">{{item.issueText}}</view>
+      </view>
+      <view class="d-block" wx:if="{{item.review}}">
+        <view class="d-lbl">审核意见</view>
+        <view class="d-txt">{{item.review}}<text wx:if="{{item.score}}">（{{item.score}} 分）</text></view>
+      </view>
+      <view class="d-block" wx:if="{{item.attachName}}">
+        <view class="d-lbl">附件</view>
+        <view class="d-txt">{{item.attachName}}</view>
+      </view>
+    </view>
+
+    <view class="item-foot">
+      <text class="hint">{{item.open ? '收起' : '展开详情'}}</text>
+    </view>
+  </view>
+
+  <mp-loadmore loading="{{loading}}" hasMore="{{hasMore}}" total="{{total}}" />
+  <view class="hint center mt16">周报填写与提交在电脑端完成，这里查看进度与审核意见</view>
+</view>
