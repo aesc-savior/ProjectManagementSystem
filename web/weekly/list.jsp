@@ -1,5 +1,5 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" %>
-<%@ page import="pm.dao.*,java.util.*" %>
+<%@ page import="pm.dao.*,java.util.*,pm.web.Web" %>
 <% String pageTitle = "项目周报"; String active = "weekly"; %>
 <%@ include file="/WEB-INF/inc/head.jspf" %>
 <%
@@ -11,6 +11,8 @@
     if (users == null) users = new ArrayList<Map<String, String>>();
     List<Map<String, String>> missing = (List<Map<String, String>>) request.getAttribute("missing");
     if (missing == null) missing = new ArrayList<Map<String, String>>();
+    Set<String> managedIds = (Set<String>) request.getAttribute("managedIds");
+    if (managedIds == null) managedIds = new HashSet<String>();
     long total = request.getAttribute("total") == null ? 0 : (Long) request.getAttribute("total");
     int pageNo = request.getAttribute("page") == null ? 1 : (Integer) request.getAttribute("page");
     int pages = request.getAttribute("pages") == null ? 1 : (Integer) request.getAttribute("pages");
@@ -33,9 +35,13 @@
     if (statWeek == null) statWeek = currentWeek;
     if (sumHours == null) sumHours = "0";
     String uid = (String) session.getAttribute("uid");
-    String qs = "&projectId=" + fProjectId + "&userId=" + fUserId + "&weekNo=" + fWeekNo
-            + "&status=" + fStatus + "&sort=" + fSort + "&order=" + fOrder;
-    String expQs = "&projectId=" + fProjectId + "&userId=" + fUserId + "&weekNo=" + fWeekNo + "&status=" + fStatus;
+    // 查询串统一做 URL 编码：原来直接把参数拼进 href，
+    // 构造 ?status="><script>… 就能在页面上执行脚本（反射型 XSS）
+    String qs = "&projectId=" + Web.enc(fProjectId) + "&userId=" + Web.enc(fUserId)
+            + "&weekNo=" + Web.enc(fWeekNo) + "&status=" + Web.enc(fStatus)
+            + "&sort=" + Web.enc(fSort) + "&order=" + Web.enc(fOrder);
+    String expQs = "&projectId=" + Web.enc(fProjectId) + "&userId=" + Web.enc(fUserId)
+            + "&weekNo=" + Web.enc(fWeekNo) + "&status=" + Web.enc(fStatus);
     String baseQs = expQs;
     String nextOrder = "asc".equals(fOrder) ? "desc" : "asc";
 %>
@@ -48,7 +54,7 @@
         <a class="btn" href="<%= ctx %>/weekly?action=stat&weekNo=<%= h(statWeek) %>">提交统计</a>
         <a class="btn" href="<%= ctx %>/weekly?action=export&scope=list<%= expQs %>">导出 Excel</a>
         <% if (!projects.isEmpty() && !isViewer) { %>
-        <a class="btn btn-primary" href="<%= ctx %>/weekly?action=addForm&projectId=<%= fProjectId.isEmpty() ? projects.get(0).get("id") : fProjectId %>">+ 填写周报</a>
+        <a class="btn btn-primary" href="<%= ctx %>/weekly?action=addForm&projectId=<%= Web.enc(fProjectId.isEmpty() ? projects.get(0).get("id") : fProjectId) %>">+ 填写周报</a>
         <% } %>
     </div>
 </div>
@@ -124,7 +130,7 @@
             <div class="sub muted">共 <b><%= missing.size() %></b> 人未提交，列表中已标记「未交」。</div>
         </div>
         <div class="flex">
-            <a class="btn btn-sm" href="<%= ctx %>/weekly?action=export&scope=missing&weekNo=<%= h(statWeek) %>&projectId=<%= fProjectId %>">导出未交名单</a>
+            <a class="btn btn-sm" href="<%= ctx %>/weekly?action=export&scope=missing&weekNo=<%= h(statWeek) %>&projectId=<%= Web.enc(fProjectId) %>">导出未交名单</a>
             <% if (isPm) { %>
             <form method="post" action="<%= ctx %>/weekly?action=remind" style="display:inline"
                   onsubmit="return confirm('将给未交成员与项目经理各生成一条站内提醒，确认发送？')">
@@ -167,8 +173,8 @@
         <tbody>
         <% for (Map<String, String> r : rows) {
             String wid = r.get("id");
-            boolean mine = uid.equals(r.get("user_id"));
-            boolean canReview = isPm && ProjectDao.canManage(r.get("project_id"), uid, curRole, isAdmin);
+            boolean mine = uid != null && uid.equals(r.get("user_id"));
+            boolean canReview = isPm && managedIds.contains(r.get("project_id"));
             boolean editable = mine && ("DRAFT".equals(r.get("status")) || "REJECTED".equals(r.get("status")));
             boolean withdrawable = mine && "SUBMITTED".equals(r.get("status"));
             boolean hasAttach = !r.get("attach_name").isEmpty();
@@ -195,6 +201,10 @@
                 <form method="post" action="<%= ctx %>/weekly?action=submit&id=<%= wid %>" style="display:inline"
                       onsubmit="return confirm('提交后不可直接修改，确认提交？')">
                     <button class="btn btn-sm btn-primary" type="submit">提交</button>
+                </form>
+                <form method="post" action="<%= ctx %>/weekly?action=delete&id=<%= wid %>" style="display:inline"
+                      onsubmit="return confirm('删除后不可恢复，确认删除该周报？')">
+                    <button class="btn btn-sm btn-danger" type="submit">删除</button>
                 </form>
                 <% } %>
                 <% if (withdrawable) { %>

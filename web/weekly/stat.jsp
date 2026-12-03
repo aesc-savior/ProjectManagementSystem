@@ -11,8 +11,6 @@
     if (trend == null) trend = new ArrayList<Map<String, String>>();
     String weekNo = (String) request.getAttribute("weekNo");
     if (weekNo == null) weekNo = WeeklyDao.currentWeek();
-    String fProjectId = (String) request.getAttribute("fProjectId");
-    if (fProjectId == null) fProjectId = "";
 
     long dueAll = 0, doneAll = 0;
     for (Map<String, String> r : statRows) {
@@ -73,7 +71,7 @@
         long due = 0, done = 0;
         try { due = Long.parseLong(r.get("due_cnt")); } catch (Exception ignore) { }
         try { done = Long.parseLong(r.get("done_cnt")); } catch (Exception ignore) { }
-        int pct = due == 0 ? 0 : (int) Math.round(done * 100.0 / due);
+        int pct = due == 0 ? 0 : (int) Math.min(100, Math.round(done * 100.0 / due));
     %>
     <div class="bar-row">
         <div class="bar-label" title="<%= h(r.get("project_name")) %>"><%= h(r.get("project_no")) %></div>
@@ -95,8 +93,8 @@
     <% for (Map<String, String> t : trend) {
         long done = 0, tot = 0;
         try { done = Long.parseLong(t.get("done_cnt")); } catch (Exception ignore) { }
-        try { tot = Long.parseLong(t.get("total_cnt")); } catch (Exception ignore) { }
-        int pct = tot == 0 ? 0 : (int) Math.round(done * 100.0 / tot);
+        try { tot = Long.parseLong(t.get("due_cnt")); } catch (Exception ignore) { }
+        int pct = tot == 0 ? 0 : (int) Math.min(100, Math.round(done * 100.0 / tot));
     %>
     <div class="bar-row">
         <div class="bar-label mono"><%= h(t.get("week_no")) %></div>

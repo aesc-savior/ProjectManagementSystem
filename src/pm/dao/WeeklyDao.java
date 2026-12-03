@@ -98,12 +98,14 @@ public class WeeklyDao {
                 + orderBy(sort, order) + " limit " + offset + "," + size);
     }
 
-    // 导出用：不分页
+    // 导出用：不分页（超过上限时调用方需提示，避免“导出了一半还不知道”）
+    public static final int EXPORT_LIMIT = 10000;
+
     public static List<Map<String, String>> listAll(String projectId, String userId, String weekNo,
                                                     String status, String uid, boolean all,
                                                     String sort, String order) {
         return Db.query(BASE_SELECT + buildWhere(projectId, userId, weekNo, status, uid, all)
-                + orderBy(sort, order) + " limit 2000");
+                + orderBy(sort, order) + " limit " + EXPORT_LIMIT);
     }
 
     public static long count(String projectId, String userId, String weekNo, String status,
@@ -138,6 +140,8 @@ public class WeeklyDao {
     }
 
     // 新增或修改；返回周报 id。仅草稿/退回态允许改写（PM-032）
+    // 返回 null 表示“没有真正写入”（状态已被改、或撞了同人同周唯一键），
+    // 调用方必须据此给出失败提示，不能一律报“保存成功”。
     public static String save(String id, Map<String, String> p) {
         String projectId = Db.isId(p.get("projectId")) ? p.get("projectId") : "0";
         String userId = Db.isId(p.get("userId")) ? p.get("userId") : "0";
@@ -146,21 +150,30 @@ public class WeeklyDao {
         String plan = Db.esc(p.get("plan"));
         String issue = Db.esc(p.get("issue"));
         String hours = p.get("hours") == null || p.get("hours").trim().isEmpty() ? "0" : Db.esc(p.get("hours"));
-        if (!hours.matches("\\d{1,6}(\\.\\d{1,2})?")) {
+        if (!hours.matches("\\d{1,3}(\\.\\d{1,2})?")) {
             hours = "0";
         }
         if (Db.isId(id)) {
-            Db.update("update pm_weekly set done_text='" + done + "', plan_text='" + plan + "', issue_text='"
+            int n = Db.update("update pm_weekly set done_text='" + done + "', plan_text='" + plan + "', issue_text='"
                     + issue + "', hours=" + hours + " where id=" + id
                     + " and status in ('DRAFT','REJECTED')");
-            return id;
+            return n > 0 ? id : null;
         }
-        Db.update("insert into pm_weekly(project_id,user_id,week_no,done_text,plan_text,issue_text,hours,"
-                + "status,create_time) values(" + projectId + "," + userId + ",'" + weekNo + "','"
-                + done + "','" + plan + "','" + issue + "'," + hours + ",'DRAFT','" + Db.now() + "')");
+        try {
+            Db.update("insert into pm_weekly(project_id,user_id,week_no,done_text,plan_text,issue_text,hours,"
+                    + "status,create_time) values(" + projectId + "," + userId + ",'" + weekNo + "','"
+                    + done + "','" + plan + "','" + issue + "'," + hours + ",'DRAFT','" + Db.now() + "')");
+        } catch (RuntimeException e) {
+            // 并发提交时唯一键 uk_week 会拦下第二次插入，这里转成“已存在”而不是 500
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.contains("Duplicate entry") || m.contains("uk_week")) {
+                return null;
+            }
+            throw e;
+        }
         Map<String, String> row = Db.queryOne("select id from pm_weekly where project_id=" + projectId
                 + " and user_id=" + userId + " and week_no='" + weekNo + "'");
-        return row == null ? "" : row.get("id");
+        return row == null ? null : row.get("id");
     }
 
     public static void updateAttach(String id, String name, String path, long size) {
@@ -184,37 +197,43 @@ public class WeeklyDao {
     }
 
     // 撤回：已提交未审核可撤回为草稿（PM-032）
+    // 同时清掉 submit_time，否则列表里会出现“草稿”却带提交时间的记录
     public static boolean withdraw(String id) {
         if (!Db.isId(id)) {
             return false;
         }
-        int n = Db.update("update pm_weekly set status='DRAFT', withdraw_time='" + Db.now()
+        int n = Db.update("update pm_weekly set status='DRAFT', submit_time=null, withdraw_time='" + Db.now()
                 + "' where id=" + id + " and status='SUBMITTED'");
         return n > 0;
     }
 
-    public static void review(String id, boolean pass, String review, int score) {
-        review(id, pass, review, score, null);
+    // 审核：只对“已提交”生效；返回 false 表示状态已变、本次未写入
+    // score 传空表示本次不打分，写 null（避免未评分被展示成 0 分）
+    public static boolean review(String id, boolean pass, String review, String score, String reviewer) {
+        if (!Db.isId(id)) {
+            return false;
+        }
+        String scoreVal = "null";
+        if (score != null && !score.trim().isEmpty() && score.trim().matches("\\d{1,3}")) {
+            int v = Integer.parseInt(score.trim());
+            if (v >= 0 && v <= 100) {
+                scoreVal = String.valueOf(v);
+            }
+        }
+        int n = Db.update("update pm_weekly set status='" + (pass ? "REVIEWED" : "REJECTED")
+                + "', review='" + Db.esc(review) + "', score=" + scoreVal
+                + ", reviewer='" + Db.esc(reviewer) + "', review_time='" + Db.now()
+                + "' where id=" + id + " and status='SUBMITTED'");
+        return n > 0;
     }
 
-    public static void review(String id, boolean pass, String review, int score, String reviewer) {
-        if (Db.isId(id)) {
-            Db.update("update pm_weekly set status='" + (pass ? "REVIEWED" : "REJECTED")
-                    + "', review='" + Db.esc(review) + "', score=" + (score > 0 ? score : 0)
-                    + ", reviewer='" + Db.esc(reviewer) + "', review_time='" + Db.now()
-                    + "' where id=" + id);
+    // 删除草稿/退回态周报（已提交、已审核不允许删除，保证审计链完整）
+    public static boolean delete(String id) {
+        if (!Db.isId(id)) {
+            return false;
         }
-    }
-
-    // 某项目某周的应交/已交人数（用于提交率）
-    public static Map<String, String> submission(String projectId, String weekNo) {
-        if (!Db.isId(projectId)) {
-            return null;
-        }
-        return Db.queryOne("select"
-                + " (select count(*) from pm_project_member where project_id=" + projectId + ") as members,"
-                + " (select count(*) from pm_weekly where project_id=" + projectId + " and week_no='"
-                + Db.esc(weekNo) + "' and status in ('SUBMITTED','REVIEWED')) as submitted");
+        return Db.update("delete from pm_weekly where id=" + id
+                + " and status in ('DRAFT','REJECTED')") > 0;
     }
 
     public static List<Map<String, String>> countByStatus(String uid, boolean all) {
@@ -223,12 +242,16 @@ public class WeeklyDao {
     }
 
     // 未交名单与提交统计（PM-034 / PM-037）
+    // 应交集合 = 项目成员 ∪ 项目负责人，同一人只保留一行并取最高权限角色
+    // （负责人同时被登记为 VIEWER 成员时仍算应交，反之项目内只读成员不算）
     private static final String MEMBER_UNION =
-            "select m.project_id as project_id, m.user_id as user_id from pm_project_member m"
-                    + " union select p2.id as project_id, p2.owner_id as user_id from pm_project p2"
-                    + " where p2.owner_id>0";
+            "select t.project_id as project_id, t.user_id as user_id,"
+                    + " min(t.role_code) as role_code from ("
+                    + " select m.project_id, m.user_id, m.role_code from pm_project_member m"
+                    + " union all select p2.id, p2.owner_id, 'MANAGER' from pm_project p2 where p2.owner_id>0"
+                    + ") t group by t.project_id, t.user_id";
 
-    // 应交未交名单：项目成员（含负责人、排除查看者）中，该周未提交/未审核的人
+    // 应交未交名单：项目成员（含负责人，排除只读成员）中，该周未提交/未审核的人
     // projectId 为空时按当前用户可见范围统计全部项目
     public static List<Map<String, String>> missing(String projectId, String weekNo,
                                                     String uid, boolean all) {
@@ -238,6 +261,7 @@ public class WeeklyDao {
         w.add("u.status='NORMAL'");
         w.add("u.del_flag=0");
         w.add("u.role_code<>'VIEWER'");
+        w.add("x.role_code<>'VIEWER'");
         if (Db.isId(projectId)) {
             w.add("p.id=" + projectId);
         }
@@ -254,25 +278,62 @@ public class WeeklyDao {
     }
 
     // 按项目汇总某周的应交/已交/未交数量
+    // 已交只统计“当前应交集合内”的人，避免成员被移出项目后出现 已交 > 应交
     public static List<Map<String, String>> statByProject(String weekNo, String uid, boolean all) {
         String wk = Db.esc(weekNo);
         return Db.query("select p.id as project_id, p.project_no, p.name as project_name,"
-                + " (select count(distinct x.user_id) from (" + MEMBER_UNION + ") x"
+                + " (select count(*) from (" + MEMBER_UNION + ") x"
                 + "   join pm_user u2 on u2.id=x.user_id"
-                + "   where x.project_id=p.id and u2.status='NORMAL' and u2.del_flag=0 and u2.role_code<>'VIEWER') as due_cnt,"
-                + " (select count(distinct w2.user_id) from pm_weekly w2 where w2.project_id=p.id"
+                + "   where x.project_id=p.id and x.role_code<>'VIEWER'"
+                + "   and u2.status='NORMAL' and u2.del_flag=0 and u2.role_code<>'VIEWER') as due_cnt,"
+                + " (select count(distinct w2.user_id) from pm_weekly w2"
+                + "   join (" + MEMBER_UNION + ") y on y.project_id=w2.project_id and y.user_id=w2.user_id"
+                + "   where w2.project_id=p.id and y.role_code<>'VIEWER'"
                 + "   and w2.week_no='" + wk + "' and w2.status in ('SUBMITTED','REVIEWED')) as done_cnt"
                 + " from pm_project p where p.del_flag=0 and p.status in ('RUNNING','PAUSED','PENDING')"
                 + ProjectDao.scope(uid, all) + " order by p.id");
     }
 
-    // 近 N 周提交趋势（PM-037 出图用）
+    // 近 N 个自然周的提交情况（PM-037 出图用）
+    // 与“提交率”同口径：分母是当前应交人数，缺席的周补 0，避免只画出“有数据的周”
     public static List<Map<String, String>> trend(int weeks, String uid, boolean all) {
+        int n = Math.max(1, weeks);
+        long due = 0;
+        for (Map<String, String> r : statByProject(currentWeek(), uid, all)) {
+            try {
+                due += Long.parseLong(r.get("due_cnt"));
+            } catch (Exception ignore) {
+                // 忽略异常行
+            }
+        }
+        List<String> weekList = new ArrayList<String>();
+        List<String> quoted = new ArrayList<String>();
+        LocalDate d = LocalDate.now();
+        for (int i = 0; i < n; i++) {
+            LocalDate x = d.minusWeeks(i);
+            String w = x.get(IsoFields.WEEK_BASED_YEAR) + "-W"
+                    + String.format("%02d", x.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR));
+            weekList.add(w);
+            quoted.add("'" + w + "'");
+        }
         List<Map<String, String>> rows = Db.query("select w.week_no,"
-                + " sum(case when w.status in ('SUBMITTED','REVIEWED') then 1 else 0 end) as done_cnt,"
-                + " count(*) as total_cnt from pm_weekly w join pm_project p on p.id=w.project_id"
+                + " count(distinct case when w.status in ('SUBMITTED','REVIEWED') then w.user_id end) as done_cnt"
+                + " from pm_weekly w join pm_project p on p.id=w.project_id"
                 + buildWhere("", "", "", "", uid, all)
-                + " group by w.week_no order by w.week_no desc limit " + Math.max(1, weeks));
-        return rows;
+                + " and w.week_no in (" + String.join(",", quoted) + ")"
+                + " group by w.week_no");
+        java.util.Map<String, String> done = new java.util.HashMap<String, String>();
+        for (Map<String, String> r : rows) {
+            done.put(r.get("week_no"), r.get("done_cnt"));
+        }
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (String w : weekList) {
+            Map<String, String> m = new java.util.LinkedHashMap<String, String>();
+            m.put("week_no", w);
+            m.put("done_cnt", done.containsKey(w) ? done.get(w) : "0");
+            m.put("due_cnt", String.valueOf(due));
+            out.add(m);
+        }
+        return out;
     }
 }

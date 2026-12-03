@@ -33,12 +33,14 @@
 | 公告 | 发布（全员/项目）、签收、签收人数、删除、查询 | PM-049～PM-055 |
 | 审批 | 任务延期申请（新截止日 + 原因）、待我审批、通过/驳回（通过后自动改任务截止日） | PM-080～PM-087 |
 | 罚款 | 按超期天数 ×100 元生成罚款单、模拟微信支付、台账 | PM-084～PM-087 |
+| 资产 | 台账登记/编辑、状态变更、领用申请与审批、归还登记、库存预警、CSV 导出与打印 | PM-063～PM-067 |
+| 合同 | 台账建档/编辑、付款计划、登记付款、变更（版本递增）、归档/作废、到期提醒、CSV 导出与打印 | PM-068～PM-072 |
 | 统计 | 项目/任务/周报状态分布、任务完成率、预算、未缴罚款、近 6 个月新增项目 | PM-088～PM-097 |
 | 用户 | 增删改查、启停、重置密码（ADMIN） | PM-098～PM-099 |
 | 日志 | 登录、增删改、提交、审批、上传下载、支付留痕，可按动作/关键词筛 | PM-104 |
 | 第三方接口 | `GET /api/projects?status=&type=`、`GET /api/projects/{id}`、`DELETE /api/projects/{id}`，Bearer Token | PM-109 |
 
-**尚未实现（下一步按 SRS 补）**：资产与合同（PM-063～PM-072）、会议与纪要（PM-056～PM-062）、甘特图（PM-024）、个人/团队驾驶舱（PM-096/097 的图形化版本）、微信小程序端（PM-112～PM-123）、真实微信支付（当前为模拟）、气象采集、备份恢复、字典配置。
+**尚未实现（下一步按 SRS 补）**：会议与纪要（PM-056～PM-062）、甘特图（PM-024）、个人/团队驾驶舱（PM-096/097 的图形化版本）、微信小程序端（PM-112～PM-123）、真实微信支付（当前为模拟）、气象采集、备份恢复、字典配置。
 
 ## 三、目录结构
 
@@ -46,20 +48,23 @@
 ArchivesManagementSystem（目录名暂未改，项目内容已是 PM 系统）
 ├─ sql/pm.sql                 建库建表 + 演示数据（4 账号、5 项目、10 任务、5 周报）
 ├─ sql/pm_v2_weekly.sql      增量升级脚本（已有库补周报附件字段和提醒表，不删数据）
+├─ sql/upgrade_asset_contract.sql  增量升级脚本（资产与合同建表 + 幂等演示数据，可重复执行）
 ├─ src/pm/
-│  ├─ dao/                    Db / UserDao / ProjectDao / TaskDao / WeeklyDao / DocDao / NoticeDao / ApprovalDao / FineDao / LogDao / RemindDao
+│  ├─ dao/                    Db / UserDao / ProjectDao / TaskDao / WeeklyDao / DocDao / NoticeDao / ApprovalDao / FineDao / AssetDao / ContractDao / LogDao / RemindDao
 │  ├─ filter/LoginFilter.java 未登录跳登录页；/api/* 交 ApiServlet 校验 Token
 │  ├─ util/PasswordUtil.java  盐 + MD5
 │  ├─ util/WeeklyRemindJob.java  周报催交定时任务（每周五 18:00，-Dpm.remind.enabled=false 可关）
-│  └─ web/                    Auth / Project / Task / Weekly / Doc / Notice / Approval / Fine / Stat / User / Log / Remind / Api
+│  └─ web/                    Auth / Project / Task / Weekly / Doc / Notice / Approval / Fine / Asset / Contract / Stat / User / Log / Remind / Api
 ├─ web/
 │  ├─ login.jsp  index.jsp  home/index.jsp
-│  ├─ project/  task/  weekly/  doc/  notice/  approval/  fine/  stat/  user/  log/  remind/
+│  ├─ project/  task/  weekly/  doc/  notice/  approval/  fine/  asset/  contract/  stat/  user/  log/  remind/
 │  ├─ WEB-INF/web.xml         过滤器 + 15 个 Servlet 映射 + listener + multipart
 │  ├─ WEB-INF/inc/head.jspf   公共头（菜单按角色 + 标签辅助方法 + 未读提醒计数）
+│  ├─ WEB-INF/inc/asset-contract.jspf  资产与合同页面专用文案助手（独立增量，不改公共头）
 │  ├─ WEB-INF/inc/foot.jspf   公共尾
 │  ├─ WEB-INF/classes/pm/     已编译 class（手工部署用；IDEA 会覆盖）
 │  └─ assets/css/app.css
+├─ docs/asset-contract.md    资产与合同模块增量接入说明
 └─ 项目管理系统-需求规格说明书（V1.0）.docx
    项目管理系统-功能清单台账.xlsx
    项目管理系统-功能清单.docx
@@ -83,6 +88,16 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/pm_v2_weekly.sql
 ```
 
 它只做两件事：给 `pm_weekly` 补附件与审核字段、新建站内提醒表；不删除任何既有记录。
+
+**启用资产与合同模块**：再执行增量脚本（建表 + 幂等演示数据，可重复执行）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_asset_contract.sql
+```
+
+两个 Servlet 用 `@WebServlet` 注解注册（`/asset`、`/contract`），无需改 `web.xml`；
+侧边栏「工作区」已加入「资产与合同」入口（复用 `head.jspf` 的 `active` 高亮），进入后为资产台账，页内可切换至合同台账；也可直接访问 `/asset?action=list` 与 `/contract?action=list`，
+详见 `docs/asset-contract.md`。
 
 ### 2. 数据库连接（推荐用配置文件，别用 -D 参数）
 
@@ -159,7 +174,8 @@ curl -X DELETE -H "Authorization: Bearer pm-demo-token" \
 
 ## 八、已知限制
 
-- 资产与合同、会议与纪要、甘特图、驾驶舱、小程序尚未实现；
+- 会议与纪要、甘特图、驾驶舱、小程序尚未实现；
+- 资产与合同模块已从侧边栏「工作区」进入，页内可切换资产台账与合同台账（详见 `docs/asset-contract.md`）；
 - 微信支付、订阅消息为模拟，未接入真实商户号/AppID；
 - SQL 为字符串拼接（课程项目风格），生产应改 PreparedStatement；
 - 上传目录默认在系统临时目录，正式部署请设置 `-Dpm.upload.dir`；
