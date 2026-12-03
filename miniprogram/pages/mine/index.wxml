@@ -35,6 +35,14 @@
         <text class="arrow">›</text>
       </view>
     </view>
+    <view class="entry" bindtap="toWeeklyMine">
+      <text>我的周报</text>
+      <text class="arrow">›</text>
+    </view>
+    <view class="entry" wx:if="{{user.role === 'ADMIN' || user.role === 'PM'}}" bindtap="toWeeklyStat">
+      <text>周报统计 · 催交</text>
+      <text class="arrow">›</text>
+    </view>
     <view class="entry" bindtap="toFine">
       <text>罚款台账</text>
       <text class="arrow">›</text>

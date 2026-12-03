@@ -55,6 +55,14 @@ Page({
     wx.navigateTo({ url: '/pages/message/list' })
   },
 
+  toWeeklyMine() {
+    wx.navigateTo({ url: '/pages/weekly/mine' })
+  },
+
+  toWeeklyStat() {
+    wx.navigateTo({ url: '/pages/weekly/stat' })
+  },
+
   toDev() {
     wx.navigateTo({ url: '/pages/dev/index' })
   },
