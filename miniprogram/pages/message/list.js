@@ -48,6 +48,15 @@ function toMiniPath(url) {
   if (url.indexOf('/notice') === 0) {
     return id ? '/pages/notice/detail?id=' + id : '/pages/notice/list'
   }
+  if (url.indexOf('/weekly') === 0) {
+    const wk = /(?:^|&)weekNo=([^&]+)/.exec(q)
+    const weekNo = wk ? wk[1] : ''
+    // 催交汇总指向统计页；待提交提醒落到「我的周报」，都是本人视角
+    if (url.indexOf('action=stat') > -1) {
+      return '/pages/weekly/stat' + (weekNo ? '?weekNo=' + weekNo : '')
+    }
+    return '/pages/weekly/mine' + (weekNo ? '?weekNo=' + weekNo : '')
+  }
   return ''
 }
 
