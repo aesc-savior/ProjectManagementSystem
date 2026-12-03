@@ -13,6 +13,8 @@
     "pages/notice/list",
     "pages/notice/detail",
     "pages/message/list",
+    "pages/weekly/stat",
+    "pages/weekly/mine",
     "pages/mine/index",
     "pages/dev/index"
   ],
