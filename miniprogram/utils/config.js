@@ -13,7 +13,7 @@
  */
 const config = {
   // 后端接口根地址（注意带上下文路径 /pm）
-  baseUrl: 'http://192.168.1.100:9999/pm/api/mp',
+  baseUrl: 'http://129.28.89.29:8081/pm_XM10/api/mp',
 
   // true = 完全离线（走 utils/mock.js 假数据），用于没开后端时演示界面
   offline: false,

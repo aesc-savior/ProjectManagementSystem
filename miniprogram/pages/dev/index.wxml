@@ -3,7 +3,7 @@
     <view class="card-title">后端接口地址</view>
     <view class="card-sub">手机直连时填电脑的局域网地址，例如 http://192.168.1.100:9999/pm/api/mp</view>
 
-    <input class="url-input" value="{{draft}}" bindinput="onInput" placeholder="http://ip:端口/pm/api/mp"
+    <input class="url-input" value="{{draft}}" bindinput="onInput" placeholder="http://129.28.89.29:8081/pm_XM10/pm/api/mp"
            placeholder-class="ph" />
 
     <view class="btn-row mt16">

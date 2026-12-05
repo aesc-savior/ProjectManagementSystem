@@ -5,6 +5,9 @@ import pm.dao.LogDao;
 import pm.dao.ProjectDao;
 import pm.dao.TaskDao;
 import pm.dao.UserDao;
+import pm.dao.RemindDao;
+import pm.dao.TaskCommentDao;
+import pm.util.UploadUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -71,6 +74,9 @@ public class TaskServlet extends HttpServlet {
             req.setAttribute("canManage", Boolean.valueOf(manage));
             req.setAttribute("canEditContent", Boolean.valueOf(manage || isAssignee));
             req.setAttribute("canProgress", Boolean.valueOf(manage || isAssignee || TaskDao.isMember(id, uid)));
+            req.setAttribute("comments", TaskCommentDao.list(id));
+            req.setAttribute("mentionUsers", TaskCommentDao.candidates(id));
+            req.setAttribute("canComment", Boolean.valueOf(!Web.isViewer(req)));
             req.getRequestDispatcher("/task/form.jsp").forward(req, resp);
             return;
         }
@@ -132,14 +138,72 @@ public class TaskServlet extends HttpServlet {
     }
 
     @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");
         String action = Web.p(req, "action");
         String id = Web.p(req, "id");
         String uid = Web.uid(req);
         boolean admin = Web.isAdmin(req);
         String ctx = req.getContextPath();
+        if ("comment".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canView(req, task)) {
+                redirect(req, resp, "/task?action=list", "任务不存在或没有权限");
+                return;
+            }
+            if (Web.isViewer(req)) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "查看者不能评论");
+                return;
+            }
 
+            String content = Web.p(req, "content");
+            String[] attach;
+            try {
+                attach = UploadUtil.save(req.getPart("file"), "task-comment");
+            } catch (Exception e) {
+                redirect(req, resp, "/task?action=editForm&id=" + id,
+                        "附件上传失败：" + e.getMessage());
+                return;
+            }
+            if (content.isEmpty() && attach == null) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "请输入评论或选择附件");
+                return;
+            }
+
+            String parentId = Web.p(req, "parentId");
+            if (!Db.isId(parentId)) {
+                parentId = "0";
+            }
+            if (!"0".equals(parentId)) {
+                Map<String, String> parent = TaskCommentDao.get(parentId);
+                if (parent == null || !id.equals(parent.get("task_id"))) {
+                    parentId = "0";   // 不能回复别的任务的评论
+                }
+            }
+
+            long commentId = TaskCommentDao.add(id, uid, Web.uname(req), content, parentId,
+                    req.getParameterValues("mentionIds"), attach);
+            if (commentId <= 0) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "评论失败，请重试");
+                return;
+            }
+
+            // @ 提及的人发站内提醒；自己 @ 自己不提醒
+            for (Map<String, String> m : TaskCommentDao.mentions(commentId)) {
+                if (uid.equals(m.get("user_id"))) {
+                    continue;
+                }
+                RemindDao.add(m.get("user_id"), m.get("user_name"), "TASK",
+                        "任务评论@你：" + cut(task.get("title"), 30),
+                        cut(content, 120),
+                        "/task?action=editForm&id=" + id, false);
+            }
+
+            LogDao.write(uid, Web.uname(req), "COMMENT", "task:" + id,
+                    "评论任务：" + cut(content, 50), Web.ip(req));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "评论已发布");
+            return;
+        }
         if ("save".equals(action)) {
             Map<String, String> old = id.isEmpty() ? null : TaskDao.get(id, uid);
             if (!id.isEmpty() && old == null) {

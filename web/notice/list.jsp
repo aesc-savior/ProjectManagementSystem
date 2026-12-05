@@ -7,6 +7,11 @@
     if (rows == null) rows = new ArrayList<Map<String, String>>();
     String fKeyword = (String) request.getAttribute("fKeyword");
     if (fKeyword == null) fKeyword = "";
+    List<Map<String, String>> projects =
+            (List<Map<String, String>>) request.getAttribute("projects");
+    if (projects == null) projects = new ArrayList<Map<String, String>>();
+    String fProjectId = (String) request.getAttribute("fProjectId");
+    if (fProjectId == null) fProjectId = "";
 %>
 <div class="page-title">
     <div>
@@ -25,6 +30,18 @@
             <label>关键词</label>
             <input type="text" name="keyword" value="<%= h(fKeyword) %>" placeholder="标题 / 内容">
         </div>
+        <div class="field" style="width:200px">
+            <label>项目</label>
+            <select name="projectId">
+                <option value="">全部</option>
+                <% for (Map<String, String> p : projects) { %>
+                <option value="<%= p.get("id") %>"
+                        <%= p.get("id").equals(fProjectId) ? "selected" : "" %>>
+                    <%= h(p.get("name")) %>
+                </option>
+                <% } %>
+            </select>
+        </div>
         <div class="field" style="width:100px">
             <label>&nbsp;</label>
             <button class="btn btn-primary" type="submit">查询</button>
@@ -37,13 +54,27 @@
     <div class="empty">还没有公告。</div>
     <% } else { %>
     <table class="grid">
-        <thead><tr><th>标题</th><th>范围</th><th>发布人</th><th>发布时间</th><th>签收</th><th>操作</th></tr></thead>
+        <thead>
+        <tr>
+            <th>标题</th>
+            <th>类型</th>
+            <th>范围</th>
+            <th>发布人</th>
+            <th>发布时间</th>
+            <th>签收</th>
+            <th>操作</th>
+        </tr>
+        </thead>
         <tbody>
         <% for (Map<String, String> r : rows) {
             boolean signed = !"0".equals(r.get("signed"));
         %>
         <tr>
             <td><a href="<%= ctx %>/notice?action=view&id=<%= r.get("id") %>"><%= h(r.get("title")) %></a></td>
+            <td>
+                <%= "MEETING".equals(r.get("notice_type")) ? "会议纪要"
+                        : ("UPDATE".equals(r.get("notice_type")) ? "重要更新" : "通知") %>
+            </td>
             <td><%= "ALL".equals(r.get("scope")) ? "全员" : ("PROJECT".equals(r.get("scope")) ? "项目：" + h(r.get("project_name")) : "指定人员") %></td>
             <td><%= h(r.get("publisher")) %></td>
             <td class="nowrap"><%= h(r.get("create_time")) %></td>

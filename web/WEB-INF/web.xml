@@ -41,10 +41,34 @@
     <servlet>
         <servlet-name>task</servlet-name>
         <servlet-class>pm.web.TaskServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>20971520</max-file-size>
+            <max-request-size>26214400</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
     </servlet>
     <servlet-mapping>
         <servlet-name>task</servlet-name>
         <url-pattern>/task</url-pattern>
+    </servlet-mapping>
+
+    <!-- 评论/讨论区附件下载 -->
+    <servlet>
+        <servlet-name>attachment</servlet-name>
+        <servlet-class>pm.web.AttachmentServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>attachment</servlet-name>
+        <url-pattern>/attachment</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
+        <servlet-name>discussion</servlet-name>
+        <servlet-class>pm.web.DiscussionServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>discussion</servlet-name>
+        <url-pattern>/discussion</url-pattern>
     </servlet-mapping>
 
     <!-- 周报（含附件上传，multipart 配置与类上的 @MultipartConfig 保持一致） -->

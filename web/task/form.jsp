@@ -9,12 +9,17 @@
     List<Map<String, String>> members = (List<Map<String, String>>) request.getAttribute("members");
     List<Map<String, String>> skills = (List<Map<String, String>>) request.getAttribute("skills");
     List<Map<String, String>> parents = (List<Map<String, String>>) request.getAttribute("parents");
+    List<Map<String, String>> comments = (List<Map<String, String>>) request.getAttribute("comments");
+    List<Map<String, String>> mentionUsers = (List<Map<String, String>>) request.getAttribute("mentionUsers");
+    if (mentionUsers == null) mentionUsers = new ArrayList<Map<String, String>>();
+    if (comments == null) comments = new ArrayList<Map<String, String>>();
     if (projects == null) projects = new ArrayList<Map<String, String>>();
     if (candidates == null) candidates = new ArrayList<Map<String, String>>();
     if (members == null) members = new ArrayList<Map<String, String>>();
     if (skills == null) skills = new ArrayList<Map<String, String>>();
     if (parents == null) parents = new ArrayList<Map<String, String>>();
 
+    boolean canComment = Boolean.TRUE.equals(request.getAttribute("canComment"));
     boolean edit = row != null;
     String id = edit ? row.get("id") : "";
     String vProject = edit ? row.get("project_id") : (String) request.getAttribute("projectId");
@@ -207,4 +212,86 @@
         </div>
     </form>
 </div>
+<% if (edit) { %>
+<div class="card" id="comments">
+    <h3>讨论与回复</h3>
+
+    <% if (comments.isEmpty()) { %>
+    <div class="empty">还没有评论，来说第一句。</div>
+    <% } %>
+
+    <% for (Map<String, String> c : comments) { %>
+    <div class="comment" style="padding:10px 0;border-bottom:1px solid #eee">
+        <div>
+            <b><%= h(c.get("user_name")) %></b>
+            <span class="hint"><%= h(c.get("create_time")) %></span>
+            <% if (!c.get("mention_names").isEmpty()) { %>
+            <span class="hint">@<%= h(c.get("mention_names")) %></span>
+            <% } %>
+        </div>
+
+        <% if (!c.get("parent_user").isEmpty()) { %>
+        <div class="hint">回复 @<%= h(c.get("parent_user")) %>：<%= h(c.get("parent_content")) %></div>
+        <% } %>
+
+        <div class="mt"><%= h(c.get("content")).replace("\n", "<br>") %></div>
+
+        <% if (!c.get("attach_name").isEmpty()) { %>
+        <div class="hint">
+            附件：
+            <a href="<%= ctx %>/attachment?action=taskComment&id=<%= c.get("id") %>">
+                <%= h(c.get("attach_name")) %>
+            </a>
+        </div>
+        <% } %>
+
+        <% if (canComment) { %>
+        <button type="button" class="btn btn-sm" data-id="<%= c.get("id") %>"
+                data-name="<%= h(c.get("user_name")) %>" onclick="replyTo(this)">回复</button>
+        <% } %>
+    </div>
+    <% } %>
+
+    <% if (canComment) { %>
+    <form method="post" class="mt" enctype="multipart/form-data"
+          action="<%= ctx %>/task?action=comment&id=<%= id %>">
+        <input type="hidden" name="parentId" id="parentId" value="0">
+        <div class="hint" id="replyHint"></div>
+
+        <div class="field full">
+            <label>评论内容</label>
+            <textarea name="content" id="commentContent" rows="3" maxlength="2000"
+                      placeholder="输入评论；可以点上面某条评论的“回复”，也可以 @ 人"></textarea>
+        </div>
+
+        <div class="form-grid">
+            <div class="field">
+                <label>@ 提及（可多选）</label>
+                <select name="mentionIds" multiple size="5">
+                    <% for (Map<String, String> u : mentionUsers) { %>
+                    <option value="<%= u.get("id") %>"><%= h(u.get("user_name")) %></option>
+                    <% } %>
+                </select>
+            </div>
+            <div class="field">
+                <label>附件（截图 / 文档）</label>
+                <input type="file" name="file"
+                       accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip">
+                <div class="hint">单个文件不超过 20MB。</div>
+            </div>
+        </div>
+
+        <button class="btn btn-primary" type="submit">发表评论</button>
+    </form>
+    <% } %>
+</div>
+
+<script>
+    function replyTo(btn) {
+        document.getElementById('parentId').value = btn.dataset.id;
+        document.getElementById('replyHint').textContent = '回复 @' + btn.dataset.name;
+        document.getElementById('commentContent').focus();
+    }
+</script>
+<% } %>
 <%@ include file="/WEB-INF/inc/foot.jspf" %>

@@ -3,6 +3,9 @@ package pm.web;
 import pm.dao.LogDao;
 import pm.dao.NoticeDao;
 import pm.dao.ProjectDao;
+import pm.dao.Db;
+import pm.dao.MeetingDao;
+import pm.dao.UserDao;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,15 +31,23 @@ public class NoticeServlet extends HttpServlet {
         boolean all = Web.isAdmin(req);
 
         if ("view".equals(action)) {
-            Map<String, String> row = NoticeDao.get(Web.p(req, "id"), uid);
+            String id = Web.p(req, "id");
+            Map<String, String> row = NoticeDao.get(id, uid);
             if (row == null) {
                 redirect(req, resp, "/notice?action=list", "公告不存在");
                 return;
             }
-            if (!all && "PROJECT".equals(row.get("scope"))
-                    && !ProjectDao.canView(row.get("project_id"), uid, false)) {
-                redirect(req, resp, "/notice?action=list", "你没有该公告的查看权限");
-                return;
+            if (!all) {
+                boolean ok = "ALL".equals(row.get("scope"))
+                        || ("PROJECT".equals(row.get("scope"))
+                        && ProjectDao.canView(row.get("project_id"), uid, false))
+                        || ("USERS".equals(row.get("scope"))
+                        && NoticeDao.isRecipient(id, uid))
+                        || uid.equals(row.get("publisher_id"));
+                if (!ok) {
+                    redirect(req, resp, "/notice?action=list", "你没有该公告的查看权限");
+                    return;
+                }
             }
             req.setAttribute("row", row);
             req.getRequestDispatcher("/notice/view.jsp").forward(req, resp);
@@ -49,13 +60,20 @@ public class NoticeServlet extends HttpServlet {
                 return;
             }
             req.setAttribute("projects", ProjectDao.forSelect(uid, all));
+            req.setAttribute("users", UserDao.activeUsers());
+            req.setAttribute("meetings", MeetingDao.listAll(
+                    "", "", "", "", "PUBLISHED", "", uid, all));
             req.getRequestDispatcher("/notice/form.jsp").forward(req, resp);
             return;
         }
 
-        List<Map<String, String>> rows = NoticeDao.list(Web.p(req, "keyword"), uid, all);
+        String projectId = Web.p(req, "projectId");
+        List<Map<String, String>> rows =
+                NoticeDao.list(Web.p(req, "keyword"), projectId, uid, all);
         req.setAttribute("rows", rows);
+        req.setAttribute("projects", ProjectDao.forSelect(uid, all));
         req.setAttribute("fKeyword", Web.p(req, "keyword"));
+        req.setAttribute("fProjectId", projectId);
         req.getRequestDispatcher("/notice/list.jsp").forward(req, resp);
     }
 
@@ -72,32 +90,60 @@ public class NoticeServlet extends HttpServlet {
                 redirect(req, resp, "/notice?action=list", "只有项目经理可以发布公告");
                 return;
             }
+
             String title = Web.p(req, "title");
-            if (title.isEmpty()) {
-                redirect(req, resp, "/notice?action=addForm", "公告标题不能为空");
+            String content = Web.p(req, "content");
+            String type = Web.p(req, "noticeType");
+            String scope = Web.p(req, "scope");
+            String projectId = Web.p(req, "projectId");
+            String meetingId = Web.p(req, "meetingId");
+            String[] userIds = req.getParameterValues("userIds");
+
+            // datetime-local 提交的是 2026-12-05T18:00，转成数据库格式
+            String expireTime = Web.p(req, "expireTime").replace('T', ' ');
+            if (expireTime.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")) {
+                expireTime += ":00";
+            }
+
+            if (title.isEmpty() || content.isEmpty()) {
+                redirect(req, resp, "/notice?action=addForm", "标题和正文不能为空");
                 return;
             }
-            String scope = Web.p(req, "scope");
-            if (!"ALL".equals(scope) && !"PROJECT".equals(scope)) {
+
+            if (!"MEETING".equals(type) && !"UPDATE".equals(type)) {
+                type = "NORMAL";
+            }
+            if (!"PROJECT".equals(scope) && !"USERS".equals(scope)) {
                 scope = "ALL";
             }
-            NoticeDao.add(title, Web.p(req, "content"), scope, Web.p(req, "projectId"),
-                    Web.p(req, "expireTime"), uid, Web.uname(req));
-            LogDao.write(uid, Web.uname(req), "ADD", "notice", "发布公告：" + title, Web.ip(req));
-            redirect(req, resp, "/notice?action=list", "公告已发布");
-        } else if ("delete".equals(action)) {
-            if (!Web.isPm(req)) {
-                redirect(req, resp, "/notice?action=list", "没有删除权限");
+
+            if ("PROJECT".equals(scope)
+                    && (!Db.isId(projectId) || "0".equals(projectId))) {
+                redirect(req, resp, "/notice?action=addForm", "项目公告必须选择项目");
                 return;
             }
-            NoticeDao.delete(id);
-            LogDao.write(uid, Web.uname(req), "DELETE", "notice:" + id, "删除公告", Web.ip(req));
-            redirect(req, resp, "/notice?action=list", "公告已删除");
-        } else if ("sign".equals(action)) {
-            NoticeDao.sign(id, uid);
-            LogDao.write(uid, Web.uname(req), "UPDATE", "notice:" + id, "签收公告", Web.ip(req));
-            redirect(req, resp, "/notice?action=view&id=" + id, "已签收");
-        } else {
+            if ("USERS".equals(scope)
+                    && (userIds == null || userIds.length == 0)) {
+                redirect(req, resp, "/notice?action=addForm", "指定成员可见时至少要选一个人");
+                return;
+            }
+            if ("MEETING".equals(type)
+                    && (!Db.isId(meetingId) || "0".equals(meetingId))) {
+                redirect(req, resp, "/notice?action=addForm", "会议纪要公告必须选择会议");
+                return;
+            }
+
+            long noticeId = NoticeDao.add(title, content, type, scope, projectId, meetingId,
+                    expireTime, uid, Web.uname(req), userIds);
+            if (noticeId <= 0) {
+                redirect(req, resp, "/notice?action=addForm", "发布失败，请重试");
+                return;
+            }
+
+            LogDao.write(uid, Web.uname(req), "ADD", "notice:" + noticeId,
+                    "发布公告：" + title, Web.ip(req));
+            redirect(req, resp, "/notice?action=list", "公告已发布");
+        }else {
             resp.sendRedirect(ctx + "/notice?action=list");
         }
     }
