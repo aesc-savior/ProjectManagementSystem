@@ -121,6 +121,66 @@ const REMINDS = [
   }
 ]
 
+const WEEKS = ['2026-W48', '2026-W47', '2026-W46', '2026-W45']
+
+const WEEKLY_MINE = [
+  {
+    id: '1', projectId: '1', projectNo: 'PM-2026-0001', projectName: '智能仓储管理系统',
+    userId: '2', userName: '张明', weekNo: '2026-W48', status: 'SUBMITTED', statusText: '已提交',
+    hours: '18', doneText: '完成入库单批量导入的模板解析与行级校验，补了 12 个单元测试。',
+    planText: '库存水位预警的阈值配置与推送联调。', issueText: '', review: '', score: '',
+    submitTime: '2026-11-27 17:40:00', createTime: '2026-11-27 16:00:00', attachName: ''
+  },
+  {
+    id: '2', projectId: '1', projectNo: 'PM-2026-0001', projectName: '智能仓储管理系统',
+    userId: '2', userName: '张明', weekNo: '2026-W47', status: 'REVIEWED', statusText: '已审核',
+    hours: '16', doneText: '完成入库单列表与详情页，联调仓储主数据接口。',
+    planText: '开始批量导入功能。', issueText: '主数据接口字段口径不一致，已找对方确认。',
+    review: '进度正常，注意补测试用例。', score: '88',
+    submitTime: '2026-11-20 18:05:00', createTime: '2026-11-20 15:30:00',
+    attachName: 'W47-周报.pdf'
+  },
+  {
+    id: '3', projectId: '2', projectNo: 'PM-2026-0002', projectName: '客户门户改版',
+    userId: '2', userName: '张明', weekNo: '2026-W48', status: 'DRAFT', statusText: '草稿',
+    hours: '6', doneText: '整理了门户 3.0 的信息架构。', planText: '出首页视觉稿。',
+    issueText: '', review: '', score: '', submitTime: '', createTime: '2026-11-28 10:12:00',
+    attachName: ''
+  }
+]
+
+function weeklyStatOf(weekNo) {
+  const wk = weekNo || WEEKS[0]
+  const rows = WEEKLY_MINE.filter((w) => w.weekNo === wk)
+  const done = rows.filter((w) => w.status === 'SUBMITTED' || w.status === 'REVIEWED').length
+  return {
+    weekNo: wk,
+    weeks: WEEKS,
+    summary: { due: 5, done: done, missing: 5 - done, rate: Math.round(done * 100 / 5) },
+    projects: [
+      {
+        projectId: '1', projectNo: 'PM-2026-0001', projectName: '智能仓储管理系统',
+        due: 3, done: done >= 1 ? 1 : 0, missing: done >= 1 ? 2 : 3,
+        rate: done >= 1 ? 33 : 0,
+        members: [
+          { userId: '2', userName: '张明', status: done >= 1 ? 'SUBMITTED' : '', statusText: done >= 1 ? '已提交' : '未提交' },
+          { userId: '5', userName: '王强', status: '', statusText: '未提交' },
+          { userId: '6', userName: '赵敏', status: '', statusText: '未提交' }
+        ]
+      },
+      {
+        projectId: '2', projectNo: 'PM-2026-0002', projectName: '客户门户改版',
+        due: 2, done: done >= 2 ? 1 : 0, missing: done >= 2 ? 1 : 2,
+        rate: done >= 2 ? 50 : 0,
+        members: [
+          { userId: '3', userName: '李静', status: done >= 2 ? 'SUBMITTED' : '', statusText: done >= 2 ? '已提交' : '未提交' },
+          { userId: '2', userName: '张明', status: '', statusText: '未提交' }
+        ]
+      }
+    ]
+  }
+}
+
 function page(rows, query) {
   const p = Number(query.page || 1)
   const s = Number(query.size || 10)
@@ -180,6 +240,22 @@ function handle(method, path, data) {
       fineAmount: FINES.filter((f) => f.status === 'UNPAID').reduce((s, f) => s + f.amount, 0),
       noticeUnsigned: NOTICES.filter((n) => !n.signed).length
     })
+  }
+
+  if (seg[0] === 'weekly') {
+    if (seg[1] === 'stat') {
+      return delay(weeklyStatOf(q.weekNo))
+    }
+    if (seg[1] === 'remind') {
+      return delay({ weekNo: q.weekNo || WEEKS[0], sent: 2 })
+    }
+    if (seg[1] === 'mine' || !seg[1]) {
+      const rows = WEEKLY_MINE.filter((w) => (!q.weekNo || w.weekNo === q.weekNo)
+        && (!q.status || w.status === q.status))
+      return delay(page(rows, q))
+    }
+    const one = byId(WEEKLY_MINE, seg[1])
+    return one ? delay({ weekly: one }) : Promise.reject(new Error('周报不存在'))
   }
 
   if (seg[0] === 'projects') {

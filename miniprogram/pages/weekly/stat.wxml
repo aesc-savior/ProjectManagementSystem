@@ -1,0 +1,70 @@
+<view class="page">
+  <picker mode="selector" range="{{weeks}}" value="{{weekIndex}}" bindchange="onWeek">
+    <view class="week-bar">
+      <view class="flex1">
+        <view class="week-no">{{weekNo || '本周'}}</view>
+        <view class="hint">点击切换周次</view>
+      </view>
+      <view class="arrow">›</view>
+    </view>
+  </picker>
+
+  <view class="card">
+    <view class="card-title">本周提交情况</view>
+    <view class="sum-row">
+      <view class="sum-item">
+        <view class="sum-num">{{summary.due}}</view>
+        <view class="sum-lbl">应交</view>
+      </view>
+      <view class="sum-item">
+        <view class="sum-num ok-text">{{summary.done}}</view>
+        <view class="sum-lbl">已交</view>
+      </view>
+      <view class="sum-item">
+        <view class="sum-num {{summary.missing > 0 ? 'danger-text' : ''}}">{{summary.missing}}</view>
+        <view class="sum-lbl">未交</view>
+      </view>
+      <view class="sum-item">
+        <view class="sum-num">{{summary.rate}}%</view>
+        <view class="sum-lbl">提交率</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="card" wx:for="{{projects}}" wx:key="projectId">
+    <view class="row">
+      <view class="flex1">
+        <view class="item-title">{{item.projectName}}</view>
+        <view class="hint">{{item.projectNo}}</view>
+      </view>
+      <view class="ratio {{item.missing > 0 ? 'danger-text' : 'ok-text'}}">
+        {{item.done}} / {{item.due}}
+      </view>
+    </view>
+
+    <view class="bar">
+      <view class="bar-in" style="width: {{item.rate}}%"></view>
+    </view>
+
+    <view class="chips">
+      <view wx:for="{{item.members}}" wx:for-item="m" wx:key="userId"
+            class="chip {{m.status ? 'chip-ok' : 'chip-warn'}}">
+        {{m.userName}}<text wx:if="{{!m.status}}"> · 未交</text>
+      </view>
+    </view>
+
+    <view class="row mt16" wx:if="{{item.missing > 0}}">
+      <view class="btn btn-sm btn-primary" data-id="{{item.projectId}}"
+            bindtap="onRemindOne">催交本项目</view>
+    </view>
+  </view>
+
+  <view class="card" wx:if="{{loaded && !projects.length}}">
+    <view class="hint center">{{error ? ('加载失败：' + error) : '当前周次没有需要提交周报的项目'}}</view>
+  </view>
+
+  <view class="footer-space"></view>
+  <view class="footer-bar" wx:if="{{projects.length}}">
+    <view class="btn btn-primary" bindtap="onRemindAll">一键催交（全部项目）</view>
+  </view>
+</view>
