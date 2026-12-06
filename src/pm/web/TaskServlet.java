@@ -7,6 +7,7 @@ import pm.dao.TaskDao;
 import pm.dao.UserDao;
 import pm.dao.RemindDao;
 import pm.dao.TaskCommentDao;
+import pm.dao.TaskDependencyDao;
 import pm.util.UploadUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -35,6 +36,31 @@ public class TaskServlet extends HttpServlet {
         }
         String uid = Web.uid(req);
         boolean all = Web.isAdmin(req);
+        if ("deps".equals(action)) {
+            List<Map<String, String>> projects = ProjectDao.forSelect(uid, all);
+            String projectId = Web.p(req, "projectId");
+            if (!Db.isId(projectId) && !projects.isEmpty()) {
+                projectId = projects.get(0).get("id");
+            }
+            if (!Db.isId(projectId) || !ProjectDao.canView(projectId, uid, all)) {
+                redirect(req, resp, "/task?action=list", "请选择有权限的项目");
+                return;
+            }
+
+            Map<String, String> project = ProjectDao.get(projectId);
+            String taskId = Web.p(req, "taskId");
+
+            req.setAttribute("projectId", projectId);
+            req.setAttribute("project", project);
+            req.setAttribute("projects", projects);
+            req.setAttribute("nodes", TaskDependencyDao.nodes(projectId));
+            req.setAttribute("edges", TaskDependencyDao.list(projectId));
+            req.setAttribute("parallel", TaskDependencyDao.parallel(projectId, taskId));
+            req.setAttribute("taskId", taskId);
+            req.setAttribute("canManage", Boolean.valueOf(canManage(req, projectId)));
+            req.getRequestDispatcher("/task/deps.jsp").forward(req, resp);
+            return;
+        }
 
         if ("addForm".equals(action)) {
             String projectId = Web.p(req, "projectId");
@@ -145,6 +171,43 @@ public class TaskServlet extends HttpServlet {
         String uid = Web.uid(req);
         boolean admin = Web.isAdmin(req);
         String ctx = req.getContextPath();
+        if ("addDep".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            if (!canManage(req, projectId)) {
+                redirect(req, resp, "/task?action=list", "没有维护依赖的权限");
+                return;
+            }
+            String taskId = Web.p(req, "taskId");
+            String preTaskId = Web.p(req, "preTaskId");
+            String error = TaskDependencyDao.add(projectId, taskId, preTaskId,
+                    Web.p(req, "depType"), Web.p(req, "lagDays"), Web.uname(req));
+            if (error != null) {
+                redirect(req, resp, "/task?action=deps&projectId=" + projectId, error);
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "ADD",
+                    "task_dep:" + taskId + "<" + preTaskId,
+                    "添加任务依赖", Web.ip(req));
+            redirect(req, resp, "/task?action=deps&projectId=" + projectId, "依赖已添加");
+            return;
+        }
+
+        if ("removeDep".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            if (!canManage(req, projectId)) {
+                redirect(req, resp, "/task?action=list", "没有维护依赖的权限");
+                return;
+            }
+            String depId = Web.p(req, "depId");
+            if (!TaskDependencyDao.delete(depId, projectId)) {
+                redirect(req, resp, "/task?action=deps&projectId=" + projectId, "依赖不存在");
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "DELETE", "task_dep:" + depId,
+                    "删除任务依赖", Web.ip(req));
+            redirect(req, resp, "/task?action=deps&projectId=" + projectId, "依赖已删除");
+            return;
+        }
         if ("comment".equals(action)) {
             Map<String, String> task = TaskDao.get(id, uid);
             if (task == null || !canView(req, task)) {

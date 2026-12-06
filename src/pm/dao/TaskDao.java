@@ -197,6 +197,8 @@ public class TaskDao {
         }
         Map<String, String> t = Db.queryOne("select parent_id from pm_task where id=" + id);
         Db.update("update pm_task set del_flag=1,update_time='" + Db.now() + "' where id=" + id);
+        Db.update("delete from pm_task_dependency where task_id=" + id
+                + " or pre_task_id=" + id);
         if (t != null) {
             rollup(t.get("parent_id"));
         }

@@ -27,6 +27,7 @@ DROP TABLE IF EXISTS pm_notice_read;
 DROP TABLE IF EXISTS pm_notice;
 DROP TABLE IF EXISTS pm_doc;
 DROP TABLE IF EXISTS pm_weekly;
+DROP TABLE IF EXISTS pm_task_dependency;
 DROP TABLE IF EXISTS pm_task;
 DROP TABLE IF EXISTS pm_project_member;
 DROP TABLE IF EXISTS pm_project;
@@ -175,6 +176,21 @@ CREATE TABLE pm_task_comment_mention (
                                          UNIQUE KEY uk_tcm (comment_id, user_id),
                                          KEY idx_tcm_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='任务评论提及';
+
+CREATE TABLE pm_task_dependency (
+                                    id BIGINT NOT NULL AUTO_INCREMENT,
+                                    project_id BIGINT NOT NULL COMMENT '所属项目',
+                                    task_id BIGINT NOT NULL COMMENT '后置任务',
+                                    pre_task_id BIGINT NOT NULL COMMENT '前置任务',
+                                    dep_type VARCHAR(4) NOT NULL DEFAULT 'FS' COMMENT 'FS/SS/FF/SF',
+                                    lag_days INT NOT NULL DEFAULT 0 COMMENT '滞后天数',
+                                    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                                    creator VARCHAR(64) DEFAULT NULL,
+                                    PRIMARY KEY (id),
+                                    UNIQUE KEY uk_task_pre (task_id, pre_task_id),
+                                    KEY idx_dep_project (project_id),
+                                    KEY idx_dep_pre (pre_task_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='任务依赖关系';
 
 -- ---------------------------------------------------------------------
 -- 周报

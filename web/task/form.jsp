@@ -206,6 +206,9 @@
             <% if (edit && canManage) { %>
             <a class="btn" href="<%= ctx %>/task?action=assignForm&id=<%= id %>">智能分配</a>
             <% } %>
+            <% if (edit && canManage) { %>
+            <a class="btn" href="<%= ctx %>/task?action=deps&projectId=<%= vProject %>&taskId=<%= id %>">依赖关系</a>
+            <% } %>
             <% if (edit && canProgress) { %>
             <a class="btn" href="<%= ctx %>/task?action=progressForm&id=<%= id %>">更新进度</a>
             <% } %>
@@ -217,7 +220,7 @@
     <h3>讨论与回复</h3>
 
     <% if (comments.isEmpty()) { %>
-    <div class="empty">还没有评论，来说第一句。</div>
+    <div class="empty"></div>
     <% } %>
 
     <% for (Map<String, String> c : comments) { %>

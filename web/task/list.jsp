@@ -32,6 +32,7 @@
         <h2>任务管理</h2>
         <div class="sub">共 <b><%= total %></b> 个任务；支持创建、分配、参与人、进度和 WBS 汇总。</div>
     </div>
+    <a class="btn" href="<%= ctx %>/task?action=deps&projectId=<%= h(fProjectId) %>">依赖图</a>
     <% if ((isAdmin || isPm) && !projects.isEmpty()) { %>
     <form method="get" action="<%= ctx %>/task" class="flex">
         <input type="hidden" name="action" value="addForm">
