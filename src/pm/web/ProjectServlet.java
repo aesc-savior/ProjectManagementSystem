@@ -1,7 +1,9 @@
 package pm.web;
 
+import pm.dao.Db;
 import pm.dao.LogDao;
 import pm.dao.ProjectDao;
+import pm.dao.RemindDao;
 import pm.dao.UserDao;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -41,6 +43,12 @@ public class ProjectServlet extends HttpServlet {
                 redirect(req, resp, "/project?action=list", "项目不存在或没有编辑权限");
                 return;
             }
+            // PM-004 归档只读：已归档不给进编辑页
+            if ("ARCHIVED".equals(row.get("status"))) {
+                redirect(req, resp, "/project?action=view&id=" + row.get("id"),
+                        "已归档项目只读，请先恢复到归档前状态再修改");
+                return;
+            }
             req.setAttribute("row", row);
             req.setAttribute("users", UserDao.activeUsers());
             req.getRequestDispatcher("/project/form.jsp").forward(req, resp);
@@ -64,9 +72,23 @@ public class ProjectServlet extends HttpServlet {
 
         if ("save".equals(action)) {
             boolean edit = !id.isEmpty();
-            if (edit && !ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
-                redirect(req, resp, "/project?action=list", "只有项目负责人可以编辑该项目");
-                return;
+            Map<String, String> old = null;
+            if (edit) {
+                old = ProjectDao.get(id);
+                if (old == null) {
+                    redirect(req, resp, "/project?action=list", "项目不存在");
+                    return;
+                }
+                if (!ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
+                    redirect(req, resp, "/project?action=list", "只有项目负责人可以编辑该项目");
+                    return;
+                }
+                // PM-004 归档只读：服务端拦截，防止绕过页面直接提交
+                if ("ARCHIVED".equals(old.get("status"))) {
+                    redirect(req, resp, "/project?action=view&id=" + id,
+                            "已归档项目只读，请先恢复到归档前状态再修改");
+                    return;
+                }
             }
             String name = Web.p(req, "name");
             if (name.isEmpty()) {
@@ -80,11 +102,27 @@ public class ProjectServlet extends HttpServlet {
                         "结束时间不能早于开始时间");
                 return;
             }
+            String newStatus = Web.p(req, "status");
+            String oldStatus = edit ? old.get("status") : "";
+            if (edit && !newStatus.isEmpty() && !newStatus.equals(oldStatus)) {
+                if ("ARCHIVED".equals(newStatus)) {
+                    redirect(req, resp, "/project?action=editForm&id=" + id,
+                            "归档请使用列表页的「归档」按钮，不要在编辑页改状态");
+                    return;
+                }
+                // PM-005 非法流转拦截
+                if (!ProjectDao.canTransit(oldStatus, newStatus)) {
+                    redirect(req, resp, "/project?action=editForm&id=" + id,
+                            "不允许从「" + ProjectDao.statusText(oldStatus) + "」改为「"
+                                    + ProjectDao.statusText(newStatus) + "」");
+                    return;
+                }
+            }
             Map<String, String> p = new HashMap<String, String>();
             p.put("name", name);
             p.put("projectType", Web.p(req, "projectType"));
             p.put("priority", Web.p(req, "priority"));
-            p.put("status", Web.p(req, "status"));
+            p.put("status", newStatus.isEmpty() ? "PENDING" : newStatus);
             p.put("startDate", start);
             p.put("endDate", end);
             p.put("ownerId", Web.p(req, "ownerId"));
@@ -95,31 +133,102 @@ public class ProjectServlet extends HttpServlet {
             String savedId = ProjectDao.save(id, p);
             LogDao.write(Web.uid(req), Web.uname(req), edit ? "UPDATE" : "ADD", "project:" + savedId,
                     (edit ? "修改" : "创建") + "项目：" + name, Web.ip(req));
+
+            if (edit) {
+                // PM-005 状态变更留痕
+                if (!newStatus.isEmpty() && !newStatus.equals(oldStatus)) {
+                    ProjectDao.logStatus(savedId, oldStatus, newStatus, "编辑时变更",
+                            Web.uid(req), Web.uname(req));
+                }
+                // PM-003 更换负责人后通知新负责人（复用站内提醒通道）
+                String oldOwner = old.get("owner_id");
+                String newOwner = Web.p(req, "ownerId");
+                if (Db.isId(newOwner) && !newOwner.equals(oldOwner) && !newOwner.equals(Web.uid(req))) {
+                    try {
+                        RemindDao.add(newOwner, UserDao.name(newOwner), "PROJECT",
+                                "你被指定为项目负责人",
+                                "项目「" + name + "」的负责人已变更为你，请及时跟进。",
+                                "/project?action=view&id=" + savedId, false);
+                    } catch (Exception ignore) {
+                        // 提醒失败不影响保存
+                    }
+                }
+            }
             redirect(req, resp, "/project?action=view&id=" + savedId, "保存成功");
         } else if ("delete".equals(action)) {
+            Map<String, String> old = ProjectDao.get(id);
+            if (old == null) {
+                redirect(req, resp, "/project?action=list", "项目不存在");
+                return;
+            }
             if (!ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
                 redirect(req, resp, "/project?action=list", "没有删除权限");
                 return;
             }
-            ProjectDao.delete(id);
-            LogDao.write(Web.uid(req), Web.uname(req), "DELETE", "project:" + id, "删除项目", Web.ip(req));
-            redirect(req, resp, "/project?action=list", "项目已删除（逻辑删除）");
+            // PM-004 归档只读：先恢复再删除
+            if ("ARCHIVED".equals(old.get("status"))) {
+                redirect(req, resp, "/project?action=view&id=" + id,
+                        "已归档项目只读，请先恢复后再删除");
+                return;
+            }
+            ProjectDao.delete(id, Web.uid(req));
+            LogDao.write(Web.uid(req), Web.uname(req), "DELETE", "project:" + id,
+                    "删除项目（进回收站）", Web.ip(req));
+            redirect(req, resp, "/project?action=list", "项目已移入回收站，可在回收站恢复");
         } else if ("archive".equals(action)) {
             if (!ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
                 redirect(req, resp, "/project?action=list", "没有归档权限");
                 return;
             }
-            ProjectDao.archive(id);
+            String error = ProjectDao.archive(id, Web.uid(req), Web.uname(req));
+            if (error != null) {
+                redirect(req, resp, "/project?action=view&id=" + id, error);
+                return;
+            }
             LogDao.write(Web.uid(req), Web.uname(req), "ARCHIVE", "project:" + id, "归档项目", Web.ip(req));
-            redirect(req, resp, "/project?action=view&id=" + id, "已归档");
+            redirect(req, resp, "/project?action=view&id=" + id, "已归档，归档后项目只读");
+        } else if ("unarchive".equals(action)) {
+            if (!ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
+                redirect(req, resp, "/project?action=list", "没有恢复权限");
+                return;
+            }
+            String error = ProjectDao.unarchive(id, Web.uid(req), Web.uname(req));
+            if (error != null) {
+                redirect(req, resp, "/project?action=view&id=" + id, error);
+                return;
+            }
+            LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "project:" + id, "归档恢复", Web.ip(req));
+            redirect(req, resp, "/project?action=view&id=" + id, "已恢复到归档前状态");
+        } else if ("restore".equals(action)) {
+            Map<String, String> row = ProjectDao.getAny(id);
+            if (row == null) {
+                redirect(req, resp, "/project?action=list&recycle=1", "项目不存在");
+                return;
+            }
+            if (!Web.isAdmin(req) && !Web.uid(req).equals(row.get("owner_id"))) {
+                redirect(req, resp, "/project?action=list&recycle=1", "只有管理员或原负责人可以恢复该项目");
+                return;
+            }
+            String error = ProjectDao.restore(id, Web.uid(req), Web.uname(req));
+            if (error != null) {
+                redirect(req, resp, "/project?action=list&recycle=1", error);
+                return;
+            }
+            LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "project:" + id, "从回收站恢复项目", Web.ip(req));
+            redirect(req, resp, "/project?action=list&recycle=1", "已从回收站恢复");
         } else if ("status".equals(action)) {
             if (!ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
                 redirect(req, resp, "/project?action=view&id=" + id, "没有变更状态的权限");
                 return;
             }
             String status = Web.p(req, "status");
-            ProjectDao.changeStatus(id, status);
-            LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "project:" + id, "状态变更为 " + status, Web.ip(req));
+            String error = ProjectDao.changeStatus(id, status, "页面变更状态", Web.uid(req), Web.uname(req));
+            if (error != null) {
+                redirect(req, resp, "/project?action=view&id=" + id, error);
+                return;
+            }
+            LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "project:" + id,
+                    "状态变更为 " + ProjectDao.statusText(status), Web.ip(req));
             redirect(req, resp, "/project?action=view&id=" + id, "状态已更新");
         } else if ("memberAdd".equals(action)) {
             if (!ProjectDao.canManage(id, Web.uid(req), Web.role(req), Web.isAdmin(req))) {
@@ -158,15 +267,29 @@ public class ProjectServlet extends HttpServlet {
         boolean all = Web.isAdmin(req);
         String uid = Web.uid(req);
 
-        long total = ProjectDao.count(keyword, status, type, priority, uid, all);
-        List<Map<String, String>> rows =
-                ProjectDao.list(keyword, status, type, priority, sort, page, PAGE_SIZE, uid, all);
+        long total;
+        List<Map<String, String>> rows;
+        int pages;
+        boolean recycle = "1".equals(Web.p(req, "recycle"));
+        if (recycle) {
+            // 回收站：查 del_flag=1 的项目
+            rows = ProjectDao.listDeleted(keyword, uid, all);
+            total = rows.size();
+            page = 1;
+            pages = 1;
+        } else {
+            total = ProjectDao.count(keyword, status, type, priority, uid, all);
+            rows = ProjectDao.list(keyword, status, type, priority, sort, page, PAGE_SIZE, uid, all);
+            pages = (int) Math.ceil(total / (double) PAGE_SIZE);
+        }
 
         req.setAttribute("rows", rows);
         req.setAttribute("total", total);
         req.setAttribute("page", page);
         req.setAttribute("pageSize", PAGE_SIZE);
-        req.setAttribute("pages", (int) Math.ceil(total / (double) PAGE_SIZE));
+        req.setAttribute("pages", pages);
+        req.setAttribute("recycle", Boolean.valueOf(recycle));
+        req.setAttribute("deletedCount", Long.valueOf(ProjectDao.countDeleted("", uid, all)));
         req.setAttribute("fKeyword", keyword);
         req.setAttribute("fStatus", status);
         req.setAttribute("fType", type);
@@ -186,6 +309,7 @@ public class ProjectServlet extends HttpServlet {
             return;
         }
         req.setAttribute("row", row);
+        req.setAttribute("statusLogs", ProjectDao.statusLogs(id));
         req.setAttribute("members", ProjectDao.members(id));
         req.setAttribute("tasks", pm.dao.Db.query(
                 "select t.id,t.title,t.status,t.progress,t.due_date,ifnull(u.user_name,'未分配') as assignee"

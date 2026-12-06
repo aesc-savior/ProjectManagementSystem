@@ -13,7 +13,8 @@ public class ProjectDao {
     private static final String BASE_SELECT =
             "select p.id, p.project_no, p.name, p.project_type, p.priority, p.status,"
                     + " p.start_date, p.end_date, p.owner_id, p.budget, p.dept_name, p.description,"
-                    + " p.create_time, p.creator, ifnull(u.user_name,'未指定') as owner_name,"
+                    + " p.create_time, p.creator, p.del_flag, p.del_time, p.del_by,"
+                    + " p.status_before_archive, ifnull(u.user_name,'未指定') as owner_name,"
                     + " (select count(*) from pm_task t where t.project_id=p.id and t.del_flag=0) as task_count,"
                     + " (select count(*) from pm_task t where t.project_id=p.id and t.del_flag=0 and t.status='DONE') as done_count,"
                     + " (select ifnull(round(avg(t.progress)),0) from pm_task t where t.project_id=p.id and t.del_flag=0) as progress"
@@ -131,21 +132,183 @@ public class ProjectDao {
         return row == null ? "" : row.get("id");
     }
 
-    public static void changeStatus(String id, String status) {
-        if (Db.isId(id) && status.matches("[A-Z]{3,10}")) {
-            Db.update("update pm_project set status='" + status + "' where id=" + id + " and del_flag=0");
+    // PM-005 状态流转与变更记录
+
+    public static String statusText(String v) {
+        if ("RUNNING".equals(v)) return "进行中";
+        if ("PAUSED".equals(v)) return "暂停";
+        if ("DONE".equals(v)) return "已完成";
+        if ("CANCELED".equals(v)) return "已取消";
+        if ("ARCHIVED".equals(v)) return "已归档";
+        if ("DELETED".equals(v)) return "已删除";
+        return "待启动";
+    }
+
+    // 状态流转白名单：默认拒绝，只放行明确列出的路径
+    public static boolean canTransit(String from, String to) {
+        if (from == null || from.isEmpty() || from.equals(to)) {
+            return true;
         }
+        if ("PENDING".equals(from)) {
+            return "RUNNING".equals(to) || "CANCELED".equals(to);
+        }
+        if ("RUNNING".equals(from)) {
+            return "PAUSED".equals(to) || "DONE".equals(to) || "CANCELED".equals(to);
+        }
+        if ("PAUSED".equals(from)) {
+            return "RUNNING".equals(to) || "CANCELED".equals(to);
+        }
+        if ("DONE".equals(from)) {
+            return "ARCHIVED".equals(to);
+        }
+        if ("CANCELED".equals(from)) {
+            return "ARCHIVED".equals(to);
+        }
+        return false;
+    }
+
+    public static void logStatus(String projectId, String fromStatus, String toStatus,
+                                 String reason, String operatorId, String operator) {
+        if (!Db.isId(projectId) || toStatus == null || toStatus.isEmpty()) {
+            return;
+        }
+        Db.update("insert into pm_project_status_log(project_id,from_status,to_status,reason,"
+                + "operator_id,operator,create_time) values(" + projectId + ","
+                + (fromStatus == null || fromStatus.isEmpty() ? "null" : "'" + Db.esc(fromStatus) + "'") + ","
+                + "'" + Db.esc(toStatus) + "',"
+                + (reason == null || reason.isEmpty() ? "null" : "'" + Db.esc(reason) + "'") + ","
+                + (Db.isId(operatorId) ? operatorId : "null") + ",'"
+                + Db.esc(operator) + "','" + Db.now() + "')");
+    }
+
+    public static List<Map<String, String>> statusLogs(String projectId) {
+        if (!Db.isId(projectId)) {
+            return new ArrayList<Map<String, String>>();
+        }
+        return Db.query("select id,from_status,to_status,reason,operator,create_time"
+                + " from pm_project_status_log where project_id=" + projectId + " order by id desc");
+    }
+
+    // 带校验与留痕的状态变更；返回错误提示，成功返回 null
+    public static String changeStatus(String id, String status, String reason,
+                                      String operatorId, String operator) {
+        if (!Db.isId(id) || status == null || !status.matches("[A-Z]{3,10}")) {
+            return "状态值不合法";
+        }
+        Map<String, String> row = get(id);
+        if (row == null) {
+            return "项目不存在";
+        }
+        String old = row.get("status");
+        if (old.equals(status)) {
+            return null;
+        }
+        if (!canTransit(old, status)) {
+            return "不允许从「" + statusText(old) + "」改为「" + statusText(status) + "」";
+        }
+        if ("ARCHIVED".equals(status)) {
+            Db.update("update pm_project set status_before_archive='" + Db.esc(old)
+                    + "' where id=" + id);
+        }
+        Db.update("update pm_project set status='" + status + "' where id=" + id + " and del_flag=0");
+        logStatus(id, old, status, reason, operatorId, operator);
+        return null;
+    }
+
+    public static void changeStatus(String id, String status) {
+        changeStatus(id, status, "接口调用", null, null);
+    }
+
+    // PM-004 归档与归档恢复
+
+    public static String archive(String id, String operatorId, String operator) {
+        Map<String, String> row = get(id);
+        if (row == null) {
+            return "项目不存在";
+        }
+        if ("ARCHIVED".equals(row.get("status"))) {
+            return "该项目已归档";
+        }
+        String old = row.get("status");
+        Db.update("update pm_project set status_before_archive='" + Db.esc(old)
+                + "', status='ARCHIVED' where id=" + id + " and del_flag=0");
+        logStatus(id, old, "ARCHIVED", "归档", operatorId, operator);
+        return null;
     }
 
     public static void archive(String id) {
-        changeStatus(id, "ARCHIVED");
+        archive(id, null, null);
     }
 
-    // 逻辑删除
-    public static void delete(String id) {
-        if (Db.isId(id)) {
-            Db.update("update pm_project set del_flag=1 where id=" + id);
+    public static String unarchive(String id, String operatorId, String operator) {
+        Map<String, String> row = get(id);
+        if (row == null) {
+            return "项目不存在";
         }
+        if (!"ARCHIVED".equals(row.get("status"))) {
+            return "该项目未归档，无需恢复";
+        }
+        String back = row.get("status_before_archive");
+        if (back == null || back.isEmpty()) {
+            back = "RUNNING";
+        }
+        Db.update("update pm_project set status='" + Db.esc(back) + "' where id=" + id);
+        logStatus(id, "ARCHIVED", back, "归档恢复", operatorId, operator);
+        return null;
+    }
+
+    // 逻辑删除与回收站
+
+    public static void delete(String id) {
+        delete(id, null);
+    }
+
+    public static void delete(String id, String operatorId) {
+        if (!Db.isId(id)) {
+            return;
+        }
+        Db.update("update pm_project set del_flag=1, del_time='" + Db.now() + "'"
+                + (Db.isId(operatorId) ? ", del_by=" + operatorId : "") + " where id=" + id);
+    }
+
+    public static String restore(String id, String operatorId, String operator) {
+        Map<String, String> row = getAny(id);
+        if (row == null) {
+            return "项目不存在";
+        }
+        if (!"1".equals(row.get("del_flag"))) {
+            return "该项目不在回收站";
+        }
+        Db.update("update pm_project set del_flag=0, del_time=null, del_by=null where id=" + id);
+        logStatus(id, "DELETED", row.get("status"), "从回收站恢复", operatorId, operator);
+        return null;
+    }
+
+    // 不按 del_flag 过滤，回收站要查已删除的项目
+    public static Map<String, String> getAny(String id) {
+        if (!Db.isId(id)) {
+            return null;
+        }
+        return Db.queryOne(BASE_SELECT + " where p.id=" + id);
+    }
+
+    private static String deletedWhere(String keyword, String uid, boolean all) {
+        List<String> w = new ArrayList<String>();
+        w.add("p.del_flag = 1");
+        if (notBlank(keyword)) {
+            String k = Db.esc(keyword);
+            w.add("(p.name like '%" + k + "%' or p.project_no like '%" + k + "%')");
+        }
+        return " where " + String.join(" and ", w) + scope(uid, all);
+    }
+
+    public static List<Map<String, String>> listDeleted(String keyword, String uid, boolean all) {
+        return Db.query(BASE_SELECT + deletedWhere(keyword, uid, all)
+                + " order by p.del_time desc, p.id desc limit 200");
+    }
+
+    public static long countDeleted(String keyword, String uid, boolean all) {
+        return Db.queryLong("select count(*) from pm_project p" + deletedWhere(keyword, uid, all));
     }
 
     // 编号：PM-年份-4 位流水，冲突时顺延

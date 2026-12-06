@@ -8,9 +8,11 @@
     List<Map<String, String>> members = (List<Map<String, String>>) request.getAttribute("members");
     List<Map<String, String>> tasks = (List<Map<String, String>>) request.getAttribute("tasks");
     List<Map<String, String>> users = (List<Map<String, String>>) request.getAttribute("users");
+    List<Map<String, String>> statusLogs = (List<Map<String, String>>) request.getAttribute("statusLogs");
     if (members == null) members = new ArrayList<Map<String, String>>();
     if (tasks == null) tasks = new ArrayList<Map<String, String>>();
     if (users == null) users = new ArrayList<Map<String, String>>();
+    if (statusLogs == null) statusLogs = new ArrayList<Map<String, String>>();
     long weeklyCount = request.getAttribute("weeklyCount") == null ? 0 : (Long) request.getAttribute("weeklyCount");
     long fineTotal = request.getAttribute("fineTotal") == null ? 0 : (Long) request.getAttribute("fineTotal");
     String uid = (String) session.getAttribute("uid");
@@ -38,16 +40,21 @@
     </div>
     <div class="flex">
         <a class="btn" href="<%= ctx %>/project?action=list">返回列表</a>
-        <% if (can) { %>
+        <% boolean archived = "ARCHIVED".equals(row.get("status")); %>
+        <% if (can && archived) { %>
+        <form method="post" action="<%= ctx %>/project?action=unarchive&id=<%= row.get("id") %>" style="display:inline"
+              onsubmit="return confirm('确认恢复到归档前的状态？')">
+            <button class="btn btn-primary" type="submit">恢复</button>
+        </form>
+        <% } %>
+        <% if (can && !archived) { %>
         <a class="btn" href="<%= ctx %>/project?action=editForm&id=<%= row.get("id") %>">编辑</a>
-        <% if (!"ARCHIVED".equals(row.get("status"))) { %>
         <form method="post" action="<%= ctx %>/project?action=archive&id=<%= row.get("id") %>" style="display:inline"
               onsubmit="return confirm('归档后项目只读，确认归档？')">
             <button class="btn btn-primary" type="submit">归档</button>
         </form>
-        <% } %>
         <form method="post" action="<%= ctx %>/project?action=delete&id=<%= row.get("id") %>" style="display:inline"
-              onsubmit="return confirm('确认删除该项目？')">
+              onsubmit="return confirm('确认删除该项目？删除后可在回收站恢复。')">
             <button class="btn btn-danger" type="submit">删除</button>
         </form>
         <% } %>
@@ -84,7 +91,7 @@
     <% if (!row.get("description").isEmpty()) { %>
     <div class="mt"><b>描述：</b><%= h(row.get("description")) %></div>
     <% } %>
-    <% if (can) { %>
+    <% if (can && !archived) { %>
     <form class="flex mt" method="post" action="<%= ctx %>/project?action=status&id=<%= row.get("id") %>">
         <div class="field" style="width:150px">
             <label>变更状态</label>
@@ -101,6 +108,31 @@
             <button class="btn" type="submit">更新状态</button>
         </div>
     </form>
+    <% } %>
+</div>
+
+<div class="card">
+    <h3>状态变更记录（<%= statusLogs.size() %>）</h3>
+    <% if (statusLogs.isEmpty()) { %>
+    <div class="empty">暂无状态变更记录。改状态、归档、恢复都会在这里留一条。</div>
+    <% } else { %>
+    <table class="grid">
+        <thead><tr><th>时间</th><th>变更</th><th>原因</th><th>操作人</th></tr></thead>
+        <tbody>
+        <% for (Map<String, String> g : statusLogs) { %>
+        <tr>
+            <td class="nowrap"><%= h(g.get("create_time")) %></td>
+            <td>
+                <span class="badge badge-normal"><%= ProjectDao.statusText(g.get("from_status")) %></span>
+                →
+                <span class="badge badge-borrowed"><%= ProjectDao.statusText(g.get("to_status")) %></span>
+            </td>
+            <td><%= h(g.get("reason")) %></td>
+            <td><%= h(g.get("operator")) %></td>
+        </tr>
+        <% } %>
+        </tbody>
+    </table>
     <% } %>
 </div>
 
