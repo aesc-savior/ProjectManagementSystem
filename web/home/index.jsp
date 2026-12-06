@@ -13,6 +13,7 @@
             + Db.esc(uid) + " and status='PENDING'");
     long fineUnpaid = Db.queryLong("select count(*) from pm_fine where user_id="
             + Db.esc(uid) + " and status='UNPAID'");
+    long todoOpen = TodoDao.countOpen(uid);
     List<Map<String, String>> recent = ProjectDao.list("", "", "", "", "new", 1, 6, uid, all);
     List<Map<String, String>> overdue = Db.query(
             "select t.id,t.title,t.due_date,t.progress,p.name as project_name from pm_task t"
@@ -44,6 +45,11 @@
         <div class="label">我的待办任务</div>
         <div class="value"><%= taskTodo %></div>
         <div class="hint"><a href="<%= ctx %>/task?action=list&assigneeId=<%= h(uid) %>">去处理 →</a></div>
+    </div>
+    <div class="stat">
+        <div class="label">我的待办</div>
+        <div class="value"><%= todoOpen %></div>
+        <div class="hint"><a href="<%= ctx %>/todo?action=list">去处理 →</a></div>
     </div>
     <div class="stat">
         <div class="label">待我审批</div>

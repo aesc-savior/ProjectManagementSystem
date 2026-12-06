@@ -182,6 +182,7 @@
             <a class="<%= "notice".equals(active) ? "active" : "" %>" href="<%= ctx %>/notice?action=list">通知公告</a>
             <a class="<%= "meeting".equals(active) ? "active" : "" %>" href="<%= ctx %>/meeting?action=list">会议管理</a>
             <a class="<%= "discussion".equals(active) ? "active" : "" %>" href="<%= ctx %>/discussion?action=list">讨论区</a>
+            <a class="<%= "todo".equals(active) ? "active" : "" %>" href="<%= ctx %>/todo?action=list">待办事项</a>
             <a class="<%= "asset".equals(active) ? "active" : "" %>" href="<%= ctx %>/asset?action=list">资产与合同</a>
             <a class="<%= "remind".equals(active) ? "active" : "" %>" href="<%= ctx %>/remind?action=list">站内提醒<%= unreadRemind > 0 ? "（" + unreadRemind + "）" : "" %></a>
             <div class="group">流程与考核</div>
