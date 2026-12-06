@@ -7,30 +7,50 @@
 <%@ include file="/WEB-INF/inc/head.jspf" %>
 <%
     Map<String, String> row = (Map<String, String>) request.getAttribute("row");
+    boolean canEdit = Boolean.TRUE.equals(request.getAttribute("canEdit"));
+    boolean deleted = Boolean.TRUE.equals(request.getAttribute("deleted"));
     if (row == null) {
 %>
 <div class="card"><div class="alert alert-error">公告不存在</div>
     <a class="btn" href="<%= ctx %>/notice?action=list">返回列表</a></div>
 <% } else {
     boolean signed = !"0".equals(row.get("signed"));
-    String scopeText = "ALL".equals(row.get("scope")) ? "全员"
-            : ("PROJECT".equals(row.get("scope"))
-            ? "项目：" + h(row.get("project_name")) : "指定人员");
-    String typeText = "MEETING".equals(row.get("notice_type")) ? "会议纪要"
-            : ("UPDATE".equals(row.get("notice_type")) ? "重要更新" : "通知");
+    boolean expired = "EXPIRED".equals(row.get("state"));
+    String scopeText = NoticeDao.scopeText(row.get("scope"), row.get("project_name"));
+    String typeText = NoticeDao.typeText(row.get("notice_type"));
 %>
 <div class="page-title">
     <div>
         <h2><%= h(row.get("title")) %></h2>
         <div class="sub">
-            <%= typeText %>　·　
+            <%= h(typeText) %>　·　
             <%= h(row.get("publisher")) %> 发布于 <%= h(row.get("create_time")) %>
-            　·　<%= scopeText %>
+            　·　<%= h(scopeText) %>
+            　·　<%= h(NoticeDao.stateText(row.get("state"))) %>
             　·　已签收 <%= h(row.get("read_count")) %> 人
         </div>
     </div>
-    <a class="btn" href="<%= ctx %>/notice?action=list">返回列表</a>
+    <div class="flex">
+        <% if (!deleted) { %>
+        <a class="btn" href="<%= ctx %>/notice?action=print&id=<%= row.get("id") %>"
+           target="_blank">打印</a>
+        <% } %>
+        <% if (canEdit) { %>
+        <a class="btn" href="<%= ctx %>/notice?action=editForm&id=<%= row.get("id") %>">编辑</a>
+        <form method="post" action="<%= ctx %>/notice?action=delete&id=<%= row.get("id") %>"
+              style="display:inline" onsubmit="return confirm('删除后前台不再展示，管理员仍可查。确认删除？')">
+            <button class="btn btn-danger" type="submit">删除</button>
+        </form>
+        <% } %>
+        <a class="btn" href="<%= ctx %>/notice?action=list">返回列表</a>
+    </div>
 </div>
+
+<% if (deleted) { %>
+<div class="alert alert-error">该公告已被逻辑删除，前台不再展示，仅管理员可在这里查看。</div>
+<% } else if (expired) { %>
+<div class="alert alert-info">该公告已过期，首页与列表不再作为有效公告展示。</div>
+<% } %>
 
 <div class="card">
     <div><%= h(row.get("content")).replace("\n", "<br>") %></div>
@@ -46,14 +66,16 @@
     </div>
     <% } %>
 
-    <% if (!row.get("expire_time").isEmpty()) { %>
+    <% if (row.get("expire_time") != null && !row.get("expire_time").isEmpty()) { %>
     <div class="hint mt">有效期至：<%= h(row.get("expire_time")) %></div>
     <% } %>
 </div>
 
 <div class="card">
     <h3>签收</h3>
-    <% if (signed) { %>
+    <% if (deleted) { %>
+    <div class="alert alert-info">已删除的公告不再接受签收。</div>
+    <% } else if (signed) { %>
     <div class="alert alert-info">你已签收该公告。</div>
     <% } else { %>
     <form method="post" action="<%= ctx %>/notice?action=sign&id=<%= row.get("id") %>">
