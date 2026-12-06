@@ -52,6 +52,16 @@
         <url-pattern>/task</url-pattern>
     </servlet-mapping>
 
+    <!-- 待办事项（PM-078） -->
+    <servlet>
+        <servlet-name>todo</servlet-name>
+        <servlet-class>pm.web.TodoServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>todo</servlet-name>
+        <url-pattern>/todo</url-pattern>
+    </servlet-mapping>
+
     <!-- 评论/讨论区附件下载 -->
     <servlet>
         <servlet-name>attachment</servlet-name>
