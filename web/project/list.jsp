@@ -19,16 +19,30 @@
     if (fPriority == null) fPriority = "";
     if (fSort == null) fSort = "";
     String uid = (String) session.getAttribute("uid");
+    Object recycleFlag = request.getAttribute("recycle");
+    boolean recycleMode = Boolean.TRUE.equals(recycleFlag);
+    long deletedCount = request.getAttribute("deletedCount") == null ? 0 : (Long) request.getAttribute("deletedCount");
     String qs = "&keyword=" + java.net.URLEncoder.encode(fKeyword, "UTF-8")
             + "&status=" + fStatus + "&projectType=" + fType + "&priority=" + fPriority + "&sort=" + fSort;
 %>
 <div class="page-title">
     <div>
-        <h2>项目管理</h2>
-        <div class="sub">共 <b><%= total %></b> 个项目；支持组合查询与自定义排序（排序不依赖表头点击）。</div>
+        <h2><%= recycleMode ? "项目回收站" : "项目管理" %></h2>
+        <div class="sub">
+            <% if (recycleMode) { %>
+            共 <b><%= total %></b> 个已删除项目；恢复后回到删除前的状态。
+            <% } else { %>
+            共 <b><%= total %></b> 个项目；支持组合查询与自定义排序（排序不依赖表头点击）。
+            <% } %>
+        </div>
     </div>
-    <% if (isPm) { %>
+    <% if (!recycleMode && isPm) { %>
     <a class="btn btn-primary" href="<%= ctx %>/project?action=addForm">+ 新建项目</a>
+    <% } %>
+    <% if (recycleMode) { %>
+    <a class="btn" href="<%= ctx %>/project?action=list">返回项目列表</a>
+    <% } else { %>
+    <a class="btn" href="<%= ctx %>/project?action=list&recycle=1">回收站<%= deletedCount > 0 ? "（" + deletedCount + "）" : "" %></a>
     <% } %>
 </div>
 
@@ -118,19 +132,34 @@
             <td><div class="progress"><i style="width:<%= prog %>%"></i></div></td>
             <td class="nowrap"><%= h(r.get("end_date")) %></td>
             <td class="ops">
+                <% if (recycleMode) { %>
+                    <% if (isAdmin || (uid != null && uid.equals(r.get("owner_id")))) { %>
+                    <form method="post" action="<%= ctx %>/project?action=restore&id=<%= pid %>" style="display:inline"
+                          onsubmit="return confirm('确认恢复到项目列表？')">
+                        <button class="btn btn-sm btn-primary" type="submit">恢复</button>
+                    </form>
+                    <% } %>
+                    <span class="hint"><%= h(r.get("del_time")) %></span>
+                <% } else {
+                    boolean archived = "ARCHIVED".equals(r.get("status"));
+                %>
                 <a class="btn btn-sm" href="<%= ctx %>/project?action=view&id=<%= pid %>">查看</a>
-                <% if (can) { %>
+                <% if (can && !archived) { %>
                 <a class="btn btn-sm" href="<%= ctx %>/project?action=editForm&id=<%= pid %>">编辑</a>
-                <% if (!"ARCHIVED".equals(r.get("status"))) { %>
                 <form method="post" action="<%= ctx %>/project?action=archive&id=<%= pid %>" style="display:inline"
                       onsubmit="return confirm('归档后项目只读，确认归档？')">
                     <button class="btn btn-sm" type="submit">归档</button>
                 </form>
-                <% } %>
                 <form method="post" action="<%= ctx %>/project?action=delete&id=<%= pid %>" style="display:inline"
-                      onsubmit="return confirm('确认删除该项目？')">
+                      onsubmit="return confirm('确认删除该项目？删除后可在回收站恢复。')">
                     <button class="btn btn-sm btn-danger" type="submit">删除</button>
                 </form>
+                <% } else if (can && archived) { %>
+                <form method="post" action="<%= ctx %>/project?action=unarchive&id=<%= pid %>" style="display:inline"
+                      onsubmit="return confirm('确认恢复到归档前的状态？')">
+                    <button class="btn btn-sm btn-primary" type="submit">恢复</button>
+                </form>
+                <% } %>
                 <% } %>
             </td>
         </tr>
