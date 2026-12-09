@@ -1,7 +1,9 @@
 <view class="page" wx:if="{{fine}}">
   <view class="hero">
-    <view class="lbl">罚款金额</view>
+    <view class="lbl">{{fine.reduced ? '应缴金额' : '罚款金额'}}</view>
     <view class="amount">¥ {{fine.amountText}}</view>
+    <view class="hint" wx:if="{{fine.reduced}}">原 ¥{{fine.originText}}，已减免 ¥{{fine.reduceText}}</view>
+    <view class="hint" wx:if="{{fine.reduceApply > 0}}">减免申请 ¥{{fine.reduceApply}} 元审批中</view>
     <mp-tag text="{{fine.statusText}}" type="{{fine.statusType}}" />
   </view>
 
@@ -20,6 +22,38 @@
     <view class="reason">{{fine.reason}}</view>
     <view class="divider"></view>
     <view class="hint">计费规则：项目超期天数 × {{perDay}} 元/天，由项目负责人承担。</view>
+  </view>
+
+  <view class="card" wx:if="{{canReduce || fine.reduceApply > 0}}">
+    <view class="card-title">罚款减免</view>
+
+    <block wx:if="{{fine.reduceApply > 0}}">
+      <view class="hint">已提交减免申请 ¥{{fine.reduceApply}} 元，等待管理员审批；审批通过后按减免后金额缴纳。</view>
+    </block>
+
+    <block wx:elif="{{!reduceOpen}}">
+      <view class="hint">对罚款有异议（如超期非本人原因、已提前交付等），可提交减免申请，由管理员审批。</view>
+      <view class="btn btn-plain mt16" bindtap="onReduceOpen">申请减免</view>
+    </block>
+
+    <block wx:else>
+      <view class="form-item">
+        <view class="form-label">减免金额（最多 ¥{{fine.amountText}}）</view>
+        <input class="form-input" type="number" value="{{reduceAmount}}" bindinput="onAmountInput"
+               placeholder="整数元，例如 500" />
+      </view>
+      <view class="form-item">
+        <view class="form-label">减免理由</view>
+        <textarea class="form-textarea" value="{{reduceReason}}" bindinput="onReasonInput"
+                  placeholder="说明为什么应当减免，审批人会看到这段说明" maxlength="200" />
+      </view>
+      <view class="btn-row">
+        <view class="btn btn-plain" bindtap="onReduceCancel">取消</view>
+        <view class="btn btn-primary {{submitting ? 'disabled' : ''}}" bindtap="onReduceSubmit">
+          {{submitting ? '提交中…' : '提交申请'}}
+        </view>
+      </view>
+    </block>
   </view>
 
   <view class="footer-space" wx:if="{{canPay}}"></view>

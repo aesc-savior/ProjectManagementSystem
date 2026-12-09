@@ -21,7 +21,13 @@ Page(Object.assign(pager.methods({
       const item = Object.assign({}, f)
       item.statusText = fmt.label('fine', f.status)
       item.statusType = fmt.type('fine', f.status)
-      item.amountText = fmt.money(f.amount)
+      // 有减免时显示应缴金额，原额在下面一行说明
+      const net = f.netAmount !== undefined && f.netAmount !== null ? f.netAmount : f.amount
+      item.amountText = fmt.money(net)
+      item.reduceAmount = f.reduceAmount || 0
+      item.reduced = item.reduceAmount > 0
+      item.originText = fmt.money(f.amount)
+      item.reduceText = fmt.money(item.reduceAmount)
       item.timeText = fmt.shortTime(f.payTime || f.createTime)
       item.canPay = f.status === 'UNPAID'
       return item
