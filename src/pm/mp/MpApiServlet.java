@@ -4,7 +4,11 @@ import pm.dao.ApprovalDao;
 import pm.dao.Db;
 import pm.dao.FineDao;
 import pm.dao.LogDao;
+import pm.dao.ProjectDao;
+import pm.dao.RemindDao;
 import pm.dao.UserDao;
+import pm.dao.WeeklyDao;
+import pm.web.WeeklyServlet;
 
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -14,6 +18,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.time.LocalDate;
+import java.time.temporal.IsoFields;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +46,10 @@ import java.util.Map;
  * GET  /approvals/{id}
  * GET  /fines?status=UNPAID|PAID&page&size
  * GET  /fines/{id}
+ * GET  /reminds?onlyUnread&type&page&size   消息中心（含未读数）
+ * GET  /weekly/stat?weekNo                周报统计（管理员/项目经理）
+ * GET  /weekly/mine?weekNo&status&page&size  我的周报
+ * GET  /weekly/{id}                       周报详情
  *
  * POST /auth/login                {code}
  * POST /auth/bind                 {code, loginId, password}
@@ -47,6 +59,9 @@ import java.util.Map;
  * POST /notices/{id}/sign
  * POST /approvals/{id}/decide     {pass, opinion}
  * POST /fines/{id}/pay
+ * POST /reminds/{id}/read         单条已读
+ * POST /reminds/readAll           全部已读
+ * POST /weekly/remind             {weekNo, projectId} 催交（管理员/项目经理）
  * POST /upload                    multipart，见 MpUploadServlet
  * ────────────────────────────────────────────────────────────
  */
@@ -77,7 +92,7 @@ public class MpApiServlet extends HttpServlet {
         if ("config".equals(head)) {
             ok(resp, Json.obj()
                     .put("mock", WxApi.isMock())
-                    .put("finePerDay", (long) FineDao.PER_DAY)
+                    .put("finePerDay", (long) FineDao.perDay())
                     .put("tokenDays", (long) MpDao.TOKEN_DAYS)
                     .put("maxUploadMb", (long) MpUploadServlet.MAX_MB)
                     .put("serverTime", Db.now()));
@@ -109,6 +124,14 @@ public class MpApiServlet extends HttpServlet {
         }
         if ("fines".equals(head)) {
             fines(req, resp, id);
+            return;
+        }
+        if ("reminds".equals(head)) {
+            reminds(req, resp);
+            return;
+        }
+        if ("weekly".equals(head)) {
+            weekly(req, resp, id);
             return;
         }
         fail(resp, 404, 404, "接口不存在：" + req.getPathInfo());
@@ -159,12 +182,31 @@ public class MpApiServlet extends HttpServlet {
             return;
         }
 
+        // 消息中心：/reminds/readAll 全部标记已读（不写日志，读了就点，太碎）
+        if (seg.length == 2 && "reminds".equals(seg[0]) && "readAll".equals(seg[1])) {
+            RemindDao.markAllRead(uid(req));
+            ok(resp, Json.obj().put("unread", 0L));
+            return;
+        }
+
+        // 周报催交：/weekly/remind（与 PC 端「一键催交」同一套逻辑，复用 WeeklyServlet.remindMissing）
+        if (seg.length == 2 && "weekly".equals(seg[0]) && "remind".equals(seg[1])) {
+            remindWeekly(req, resp);
+            return;
+        }
+
         // 写操作：/资源/{id}/动作
         if (seg.length >= 3) {
             String head = seg[0];
             String id = seg[1];
             String action = seg[2];
 
+            if ("reminds".equals(head) && "read".equals(action)) {
+                RemindDao.markRead(id, uid(req));
+                ok(resp, Json.obj().put("read", true)
+                        .put("unread", (long) RemindDao.unreadCount(uid(req))));
+                return;
+            }
             if ("tasks".equals(head) && "progress".equals(action)) {
                 String error = MpQuery.updateProgress(id, intParam(req, "progress", -1),
                         param(req, "actualHours"), uid(req), all(req));
@@ -212,6 +254,21 @@ public class MpApiServlet extends HttpServlet {
                 LogDao.write(u.get("user_id"), u.get("user_name"), "UPDATE",
                         "mp:fine:" + id, "缴纳罚款（小程序）", ip(req));
                 ok(resp, Json.obj().put("paid", true).put("fine", fineJson(FineDao.get(id))));
+                return;
+            }
+
+            // PM-087：小程序端提交罚款减免申请，与 PC 端走同一个 applyReduce（写审批流）
+            if ("fines".equals(head) && "reduce".equals(action)) {
+                Map<String, String> u = user(req);
+                String error = FineDao.applyReduce(id, param(req, "amount"), param(req, "reason"),
+                        uid(req), u.get("user_name"));
+                if (error != null) {
+                    fail(resp, 400, 400, error);
+                    return;
+                }
+                LogDao.write(u.get("user_id"), u.get("user_name"), "SUBMIT",
+                        "mp:fine:" + id, "小程序申请罚款减免 " + param(req, "amount") + " 元", ip(req));
+                ok(resp, Json.obj().put("applied", true).put("fine", fineJson(FineDao.get(id))));
                 return;
             }
         }
@@ -340,11 +397,350 @@ public class MpApiServlet extends HttpServlet {
         String status = param(req, "status");
         List<Map<String, String>> rows = FineDao.list(uid(req), all(req), status,
                 (page - 1) * size, size);
-        paged(resp, rows, FineDao.count(uid(req), all(req), status), page, size);
+        // 统一成驼峰字段（与详情接口一致）：库里的 project_name / due_date 这类列名
+        // 小程序拿不到，直接透传会出现「项目名空白、超期截止日不显示」的问题
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (Map<String, String> f : rows) {
+            Map<String, String> m = new LinkedHashMap<String, String>();
+            m.put("id", nz(f.get("id")));
+            m.put("projectId", nz(f.get("project_id")));
+            m.put("projectName", nz(f.get("project_name")));
+            m.put("projectNo", nz(f.get("project_no")));
+            m.put("userId", nz(f.get("user_id")));
+            m.put("userName", nz(f.get("user_name")));
+            m.put("amount", nz(f.get("amount")));
+            m.put("reduceAmount", nz(f.get("reduce_amount")));
+            m.put("netAmount", String.valueOf(FineDao.netAmount(f)));
+            m.put("reduceApply", nz(f.get("reduce_apply")));
+            m.put("reason", nz(f.get("reason")));
+            m.put("status", nz(f.get("status")));
+            m.put("dueDate", nz(f.get("due_date")));
+            m.put("tradeNo", nz(f.get("trade_no")));
+            m.put("payTime", nz(f.get("pay_time")));
+            m.put("createTime", nz(f.get("create_time")));
+            out.add(m);
+        }
+        paged(resp, out, FineDao.count(uid(req), all(req), status), page, size);
+    }
+
+    // 消息中心（PM-119）。RemindDao.list 已带 limit 100 且不支持 offset，
+    // 这里在内存里按页切片，保持与其它列表接口一致的 page/size/total/hasMore 契约
+    private void reminds(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String me = uid(req);
+        boolean onlyUnread = boolParam(req, "onlyUnread", false);
+        int page = Math.max(1, intParam(req, "page", 1));
+        int size = size(req);
+
+        List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+        for (Map<String, String> r : RemindDao.list(me, param(req, "type"))) {
+            if (onlyUnread && !"0".equals(r.get("read_flag"))) {
+                continue;
+            }
+            rows.add(remindJson(r));
+        }
+        long total = rows.size();
+        int from = Math.min((page - 1) * size, rows.size());
+        int to = Math.min(from + size, rows.size());
+        ok(resp, Json.obj()
+                .put("page", (long) page)
+                .put("size", (long) size)
+                .put("total", total)
+                .put("hasMore", (long) page * size < total)
+                .put("unread", (long) RemindDao.unreadCount(me))
+                .putRows("list", rows.subList(from, to)));
+    }
+
+    private Map<String, String> remindJson(Map<String, String> r) {
+        Map<String, String> m = new LinkedHashMap<String, String>();
+        m.put("id", r.get("id"));
+        m.put("type", r.get("type"));
+        m.put("title", r.get("title"));
+        m.put("content", r.get("content") == null ? "" : r.get("content"));
+        m.put("targetUrl", r.get("target_url") == null ? "" : r.get("target_url"));
+        m.put("readFlag", "0".equals(r.get("read_flag")) ? "0" : "1");
+        m.put("createTime", r.get("create_time"));
+        return m;
+    }
+
+    // ================= 周报（小程序端移植 PM-034 / PM-037 / PM-038） =================
+    // PC 端逻辑在 WeeklyServlet + WeeklyDao + WeeklyRemindJob，这里只做「读」和「催交」，
+    // 不复用 PC 的 JSP，也不改 WeeklyDao，避免和周报模块负责人冲突。
+
+    // GET /weekly/stat | /weekly/mine | /weekly/{id}
+    private void weekly(HttpServletRequest req, HttpServletResponse resp, String id) throws IOException {
+        if ("stat".equals(id)) {
+            weeklyStat(req, resp);
+            return;
+        }
+        if ("mine".equals(id)) {
+            weeklyMine(req, resp);
+            return;
+        }
+        Map<String, String> w = WeeklyDao.get(id);
+        if (w == null) {
+            fail(resp, 404, 404, "周报不存在");
+            return;
+        }
+        if (!all(req) && !uid(req).equals(w.get("user_id"))) {
+            fail(resp, 403, 403, "只能查看自己的周报");
+            return;
+        }
+        ok(resp, Json.obj().put("weekly", weeklyJson(w)));
+    }
+
+    // 周报统计：按项目给出 应交/已交/未交 + 名单，口径与 PC 端 web/weekly/stat.jsp 一致
+    private void weeklyStat(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        if (!isPm(req)) {
+            fail(resp, 403, 403, "只有管理员/项目经理可以查看周报统计");
+            return;
+        }
+        String weekNo = param(req, "weekNo");
+        if (!weekNo.matches("\\d{4}-W\\d{2}")) {
+            weekNo = WeeklyDao.currentWeek();
+        }
+        String me = uid(req);
+        boolean all = all(req);
+
+        // 未交名单：WeeklyDao.missing 已经按「项目成员 ∪ 负责人，排除 VIEWER」算好
+        Map<String, List<Map<String, String>>> missByProject =
+                new LinkedHashMap<String, List<Map<String, String>>>();
+        for (Map<String, String> m : WeeklyDao.missing("", weekNo, me, all)) {
+            String pid = m.get("project_id");
+            List<Map<String, String>> one = missByProject.get(pid);
+            if (one == null) {
+                one = new ArrayList<Map<String, String>>();
+                missByProject.put(pid, one);
+            }
+            one.add(memberRow(m.get("user_id"), m.get("user_name"), "", "未提交"));
+        }
+
+        // 已交名单：同一人同一周可能留下多条（草稿改过），按 userId 去重，保留最新状态
+        Map<String, List<Map<String, String>>> doneByProject =
+                new LinkedHashMap<String, List<Map<String, String>>>();
+        for (Map<String, String> r : Db.query("select w.project_id, w.user_id, w.status, u.user_name"
+                + " from pm_weekly w join pm_user u on u.id=w.user_id"
+                + " where w.week_no='" + Db.esc(weekNo) + "'"
+                + " and w.status in ('SUBMITTED','REVIEWED')"
+                + " order by w.id desc")) {
+            String pid = r.get("project_id");
+            List<Map<String, String>> one = doneByProject.get(pid);
+            if (one == null) {
+                one = new ArrayList<Map<String, String>>();
+                doneByProject.put(pid, one);
+            }
+            boolean dup = false;
+            for (Map<String, String> existed : one) {
+                if (existed.get("userId").equals(nz(r.get("user_id")))) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                one.add(memberRow(r.get("user_id"), r.get("user_name"),
+                        r.get("status"), weeklyStatusText(r.get("status"))));
+            }
+        }
+
+        Json projects = Json.arr();
+        long sumDue = 0L;
+        long sumDone = 0L;
+        long sumMissing = 0L;
+        for (Map<String, String> p : WeeklyDao.statByProject(weekNo, me, all)) {
+            String pid = p.get("project_id");
+            long due = longOf(p.get("due_cnt"));
+            long done = longOf(p.get("done_cnt"));
+            List<Map<String, String>> miss = missByProject.get(pid);
+            List<Map<String, String>> finished = doneByProject.get(pid);
+            long missCnt = miss == null ? 0L : (long) miss.size();
+
+            Json members = Json.arr();
+            if (miss != null) {
+                for (Map<String, String> m : miss) {
+                    members.add(mapJson(m));
+                }
+            }
+            if (finished != null) {
+                for (Map<String, String> m : finished) {
+                    members.add(mapJson(m));
+                }
+            }
+
+            sumDue += due;
+            sumDone += done;
+            sumMissing += missCnt;
+            projects.add(Json.obj()
+                    .put("projectId", nz(pid))
+                    .put("projectNo", nz(p.get("project_no")))
+                    .put("projectName", nz(p.get("project_name")))
+                    .put("due", due)
+                    .put("done", done)
+                    .put("missing", missCnt)
+                    .put("rate", due > 0 ? Math.round(done * 100.0 / due) : 100L)
+                    .put("members", members));
+        }
+
+        ok(resp, Json.obj()
+                .put("weekNo", weekNo)
+                .raw("weeks", weekArray(8))
+                .put("summary", Json.obj()
+                        .put("due", sumDue)
+                        .put("done", sumDone)
+                        .put("missing", sumMissing)
+                        .put("rate", sumDue > 0 ? Math.round(sumDone * 100.0 / sumDue) : 100L))
+                .put("projects", projects));
+    }
+
+    // 我的周报：默认按周次倒序，不带 weekNo 时返回全部历史
+    private void weeklyMine(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String weekNo = param(req, "weekNo");
+        if (!weekNo.matches("\\d{4}-W\\d{2}")) {
+            weekNo = "";
+        }
+        String status = param(req, "status");
+        int page = Math.max(1, intParam(req, "page", 1));
+        int size = size(req);
+        String me = uid(req);
+
+        List<Map<String, String>> rows = WeeklyDao.list("", me, weekNo, status, page, size, me, false);
+        long total = WeeklyDao.count("", me, weekNo, status, me, false);
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (Map<String, String> w : rows) {
+            Map<String, String> m = new LinkedHashMap<String, String>();
+            m.put("id", nz(w.get("id")));
+            m.put("projectId", nz(w.get("project_id")));
+            m.put("projectNo", nz(w.get("project_no")));
+            m.put("projectName", nz(w.get("project_name")));
+            m.put("weekNo", nz(w.get("week_no")));
+            m.put("status", nz(w.get("status")));
+            m.put("statusText", weeklyStatusText(w.get("status")));
+            m.put("hours", nz(w.get("hours")));
+            m.put("doneText", nz(w.get("done_text")));
+            m.put("planText", nz(w.get("plan_text")));
+            m.put("issueText", nz(w.get("issue_text")));
+            m.put("review", nz(w.get("review")));
+            m.put("score", nz(w.get("score")));
+            m.put("submitTime", nz(w.get("submit_time")));
+            m.put("createTime", nz(w.get("create_time")));
+            m.put("attachName", nz(w.get("attach_name")));
+            out.add(m);
+        }
+        paged(resp, out, total, page, size);
+    }
+
+    // POST /weekly/remind：与 PC 端「一键催交」共用 WeeklyServlet.remindMissing，
+    // 站内提醒 + 企业微信两条通道都由它负责，小程序端只是换了个触发入口
+    private void remindWeekly(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        if (!isPm(req)) {
+            fail(resp, 403, 403, "只有管理员/项目经理可以发起催交");
+            return;
+        }
+        String weekNo = param(req, "weekNo");
+        if (!weekNo.matches("\\d{4}-W\\d{2}")) {
+            weekNo = WeeklyDao.currentWeek();
+        }
+        String projectId = param(req, "projectId");
+        if (!projectId.isEmpty() && !ProjectDao.canManage(projectId, uid(req), role(req), all(req))) {
+            fail(resp, 403, 403, "只能对本人负责的项目发起催交");
+            return;
+        }
+        Map<String, String> u = user(req);
+        int sent = WeeklyServlet.remindMissing(weekNo, projectId, uid(req), all(req), u.get("user_name"));
+        LogDao.write(uid(req), u.get("user_name"), "REMIND", "mp:weekly:" + weekNo,
+                "小程序发起周报催交，新建 " + sent + " 条提醒", ip(req));
+        ok(resp, Json.obj().put("weekNo", weekNo).put("sent", (long) sent));
+    }
+
+    private Json weeklyJson(Map<String, String> w) {
+        return Json.obj()
+                .put("id", nz(w.get("id")))
+                .put("projectId", nz(w.get("project_id")))
+                .put("projectNo", nz(w.get("project_no")))
+                .put("projectName", nz(w.get("project_name")))
+                .put("userId", nz(w.get("user_id")))
+                .put("userName", nz(w.get("user_name")))
+                .put("weekNo", nz(w.get("week_no")))
+                .put("status", nz(w.get("status")))
+                .put("statusText", weeklyStatusText(w.get("status")))
+                .put("hours", nz(w.get("hours")))
+                .put("doneText", nz(w.get("done_text")))
+                .put("planText", nz(w.get("plan_text")))
+                .put("issueText", nz(w.get("issue_text")))
+                .put("review", nz(w.get("review")))
+                .put("score", nz(w.get("score")))
+                .put("submitTime", nz(w.get("submit_time")))
+                .put("createTime", nz(w.get("create_time")))
+                .put("attachName", nz(w.get("attach_name")))
+                .put("attachSize", nz(w.get("attach_size")));
+    }
+
+    private String weeklyStatusText(String status) {
+        if ("SUBMITTED".equals(status)) {
+            return "已提交";
+        }
+        if ("REVIEWED".equals(status)) {
+            return "已审核";
+        }
+        if ("REJECTED".equals(status)) {
+            return "已退回";
+        }
+        if ("DRAFT".equals(status)) {
+            return "草稿";
+        }
+        return "未提交";
+    }
+
+    private Map<String, String> memberRow(String userId, String userName,
+                                          String status, String statusText) {
+        Map<String, String> m = new LinkedHashMap<String, String>();
+        m.put("userId", nz(userId));
+        m.put("userName", nz(userName));
+        m.put("status", nz(status));
+        m.put("statusText", statusText);
+        return m;
+    }
+
+    private Json mapJson(Map<String, String> m) {
+        Json o = Json.obj();
+        for (Map.Entry<String, String> e : m.entrySet()) {
+            o.put(e.getKey(), e.getValue());
+        }
+        return o;
+    }
+
+    // 近 n 个自然周（含本周），供小程序周次选择器用
+    private String weekArray(int n) {
+        StringBuilder b = new StringBuilder("[");
+        LocalDate today = LocalDate.now();
+        for (int i = 0; i < n; i++) {
+            LocalDate d = today.minusWeeks(i);
+            if (i > 0) {
+                b.append(',');
+            }
+            b.append('"').append(d.get(IsoFields.WEEK_BASED_YEAR)).append("-W")
+                    .append(String.format("%02d", d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)))
+                    .append('"');
+        }
+        return b.append(']').toString();
+    }
+
+    private String nz(String v) {
+        return v == null ? "" : v;
+    }
+
+    private String role(HttpServletRequest req) {
+        Map<String, String> u = user(req);
+        return u == null ? "" : u.get("role_code");
+    }
+
+    private boolean isPm(HttpServletRequest req) {
+        String r = role(req);
+        return "ADMIN".equals(r) || "PM".equals(r);
     }
 
     private Json statsJson(HttpServletRequest req) {
         Map<String, Object> s = MpQuery.overview(uid(req), all(req));
+        // 消息未读数放在这里返回，「我的」页的入口红点直接复用，省一次请求
+        s.put("remindUnread", RemindDao.unreadCount(uid(req)));
         Json data = Json.obj();
         for (Map.Entry<String, Object> e : s.entrySet()) {
             Object v = e.getValue();
@@ -541,6 +937,10 @@ public class MpApiServlet extends HttpServlet {
 
     private Json fineJson(Map<String, String> f) {
         long amount = longOf(f.get("amount"));
+        // 减免后按应缴金额展示，避免小程序和 PC 台账上的数字对不上
+        long net = FineDao.netAmount(f);
+        long reduce = longOf(f.get("reduce_amount"));
+        long apply = FineDao.applyAmount(f);
         return Json.obj()
                 .put("id", f.get("id"))
                 .put("projectId", f.get("project_id"))
@@ -549,6 +949,9 @@ public class MpApiServlet extends HttpServlet {
                 .put("userId", f.get("user_id"))
                 .put("userName", f.get("user_name"))
                 .put("amount", amount)
+                .put("reduceAmount", reduce)
+                .put("netAmount", net)
+                .put("reduceApply", apply)
                 .put("reason", f.get("reason"))
                 .put("status", f.get("status"))
                 .put("dueDate", f.get("due_date"))
