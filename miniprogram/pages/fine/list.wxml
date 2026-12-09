@@ -26,6 +26,7 @@
       <mp-tag text="{{item.statusText}}" type="{{item.statusType}}" />
     </view>
     <view class="money">¥ {{item.amountText}}</view>
+    <view class="hint" wx:if="{{item.reduced}}">原 ¥{{item.originText}}，已减免 ¥{{item.reduceText}}</view>
     <view class="item-meta">
       <text>{{item.projectNo}}</text>
       <text>{{item.userName}}</text>

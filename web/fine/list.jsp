@@ -15,18 +15,21 @@
 <div class="page-title">
     <div>
         <h2>延期罚款</h2>
-        <div class="sub">项目超期按 <b><%= FineDao.perDay() %></b> 元/天生成罚款单，罚款对象为项目经理；支付为模拟微信支付。</div>
+        <div class="sub">项目超期按 <b><%= FineDao.perDay() %></b> 元/天生成罚款单，罚款对象为项目经理；被罚人可申请减免，审批通过后按应缴金额缴纳。</div>
     </div>
-    <% if (isPm) { %>
-    <a class="btn" href="<%= ctx %>/fine?action=rule">罚则设置</a>
-    <% } %>
+    <div class="flex">
+        <a class="btn" href="<%= ctx %>/fine?action=export">导出 Excel</a>
+        <% if (isPm) { %>
+        <a class="btn" href="<%= ctx %>/fine?action=rule">罚则设置</a>
+        <% } %>
+    </div>
 </div>
 
 <div class="stats">
     <div class="stat">
         <div class="label">未缴罚款</div>
         <div class="value"><%= money(String.valueOf(unpaid)) %></div>
-        <div class="hint">元（<%= isAdmin ? "全部" : "本人" %>）</div>
+        <div class="hint">元（<%= isAdmin ? "全部" : "本人" %>，已扣减免）</div>
     </div>
     <div class="stat">
         <div class="label">超期项目</div>
@@ -82,22 +85,64 @@
         <tbody>
         <% for (Map<String, String> r : rows) {
             boolean canPay = isAdmin || uid.equals(r.get("user_id"));
+            boolean mine = uid.equals(r.get("user_id"));
+            long net = FineDao.netAmount(r);
+            long apply = FineDao.applyAmount(r);
+            // amount 是 DECIMAL，取出来是 "13800.00" 这种字符串，不能直接 parseLong
+            long reduceAmt = 0;
+            try {
+                String rs = r.get("reduce_amount");
+                reduceAmt = new java.math.BigDecimal(rs == null || rs.isEmpty() ? "0" : rs).longValue();
+            } catch (NumberFormatException ignore) {
+                reduceAmt = 0;
+            }
+            boolean reduced = reduceAmt > 0;
         %>
         <tr>
             <td><a href="<%= ctx %>/project?action=view&id=<%= r.get("project_id") %>"><%= h(r.get("project_name")) %></a></td>
             <td><%= h(r.get("user_name")) %></td>
-            <td><b><%= money(r.get("amount")) %></b> 元</td>
-            <td class="nowrap"><%= r.get("due_date").isEmpty() ? "—" : h(r.get("due_date")) %></td>
+            <td>
+                <b><%= money(String.valueOf(net)) %></b> 元
+                <% if (reduced) { %>
+                <div class="hint">原 <%= money(r.get("amount")) %>，已减免 <%= money(r.get("reduce_amount")) %></div>
+                <% } %>
+                <% if (apply > 0) { %>
+                <div class="hint">申请减免 <%= apply %> 元，审批中</div>
+                <% } %>
+            </td>
+            <td class="nowrap"><%= r.get("due_date") == null || r.get("due_date").isEmpty() ? "—" : h(r.get("due_date")) %></td>
             <td><%= h(r.get("reason")) %></td>
-            <td><span class="<%= fineBadge(r.get("status")) %>"><%= fineText(r.get("status")) %></span></td>
+            <td>
+                <span class="<%= fineBadge(r.get("status")) %>"><%= fineText(r.get("status")) %></span>
+                <% if (apply > 0) { %><span class="badge">减免审批中</span><% } %>
+            </td>
             <td class="nowrap"><%= h(r.get("pay_time")) %></td>
             <td class="ops">
                 <% if ("UNPAID".equals(r.get("status")) && canPay) { %>
                 <form method="post" action="<%= ctx %>/fine?action=pay&id=<%= r.get("id") %>" style="display:inline"
-                      onsubmit="return confirm('模拟微信支付，确认缴纳？')">
-                    <button class="btn btn-sm btn-primary" type="submit">微信支付</button>
+                      onsubmit="return confirm('模拟微信支付，确认缴纳 <%= net %> 元？')">
+                    <button class="btn btn-sm btn-primary" type="submit">微信支付 <%= net %> 元</button>
                 </form>
-                <% } else { %>—<% } %>
+                <% } else if ("PAID".equals(r.get("status"))) { %>
+                —
+                <% } else { %>
+                —
+                <% } %>
+
+                <% if ("UNPAID".equals(r.get("status")) && mine && apply == 0) { %>
+                <details style="margin-top:6px">
+                    <summary class="hint" style="cursor:pointer">申请减免</summary>
+                    <form class="flex" method="post" action="<%= ctx %>/fine?action=applyReduce&id=<%= r.get("id") %>"
+                          style="margin-top:6px" onsubmit="return confirm('提交减免申请后会进入审批，确认提交？')">
+                        <input type="number" name="amount" min="1" max="<%= net %>" value="<%= net / 2 %>"
+                               style="width:90px;padding:3px 6px" required>
+                        <input type="text" name="reason" placeholder="减免理由（必填）"
+                               style="width:150px;padding:3px 6px" required>
+                        <button class="btn btn-sm" type="submit">提交</button>
+                    </form>
+                    <div class="hint">最多可申请 <%= net %> 元，审批通过后按减免后金额缴纳</div>
+                </details>
+                <% } %>
             </td>
         </tr>
         <% } %>

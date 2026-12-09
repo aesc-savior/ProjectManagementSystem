@@ -200,6 +200,11 @@
         <listener-class>pm.util.WeeklyRemindJob</listener-class>
     </listener>
 
+    <!-- 罚款逾期未缴提醒（每天 09:00，逾期 7 天以上） -->
+    <listener>
+        <listener-class>pm.util.FineRemindJob</listener-class>
+    </listener>
+
     <!-- 第三方 REST 接口 -->
     <servlet>
         <servlet-name>api</servlet-name>
