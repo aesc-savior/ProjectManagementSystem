@@ -52,6 +52,9 @@ public class ApprovalServlet extends HttpServlet {
         // 列表只取前 100 条，计数要单独查，否则待办数显示不准
         req.setAttribute("pendingCount", Long.valueOf(ApprovalDao.countPending(uid, admin)));
         req.setAttribute("mine", ApprovalDao.mine(uid));
+        // 已办：与小程序端的「已办」tab 同口径，补齐 PC 端视图
+        req.setAttribute("done", ApprovalDao.done(uid, admin, 0, 50));
+        req.setAttribute("doneCount", Long.valueOf(ApprovalDao.countDone(uid, admin)));
         req.getRequestDispatcher("/approval/list.jsp").forward(req, resp);
     }
 
