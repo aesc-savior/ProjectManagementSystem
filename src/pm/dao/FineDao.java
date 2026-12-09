@@ -1,5 +1,7 @@
 package pm.dao;
 
+import pm.util.WeChatNotifier;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.HashSet;
@@ -66,7 +68,8 @@ public class FineDao {
 
     private static final String BASE_SELECT =
             "select f.id, f.project_id, f.user_id, f.user_name, f.amount, f.reason, f.status,"
-                    + " f.due_date, f.trade_no, f.pay_time, f.create_time, p.name as project_name,"
+                    + " f.due_date, f.reduce_amount, f.reduce_apply, f.reduce_time,"
+                    + " f.trade_no, f.pay_time, f.create_time, p.name as project_name,"
                     + " p.project_no"
                     + " from pm_fine f join pm_project p on p.id=f.project_id";
 
@@ -203,10 +206,12 @@ public class FineDao {
     }
 
     // 未缴罚款合计（元）。金额用 BigDecimal 汇总，避免 double 丢精度。
+    // 有减免的单按「原额 - 已减免」算，否则台账上的合计会和实际应缴对不上。
     public static long sumUnpaid(String uid, boolean all) {
         String where = all ? "" : " and user_id=" + Db.esc(uid);
         Map<String, String> row = Db.queryOne(
-                "select ifnull(sum(amount),0) as total from pm_fine where status='UNPAID'" + where);
+                "select ifnull(sum(amount - ifnull(reduce_amount,0)),0) as total"
+                        + " from pm_fine where status='UNPAID'" + where);
         if (row == null || row.get("total") == null || row.get("total").isEmpty()) {
             return 0L;
         }
@@ -216,5 +221,106 @@ public class FineDao {
         } catch (NumberFormatException e) {
             return 0L;
         }
+    }
+
+    // ================= PM-087 罚款减免 / 申诉 =================
+
+    // 应缴金额 = 罚款金额 - 已生效的减免
+    public static long netAmount(Map<String, String> f) {
+        if (f == null) {
+            return 0L;
+        }
+        try {
+            BigDecimal amount = new BigDecimal(f.get("amount") == null ? "0" : f.get("amount"));
+            BigDecimal reduce = new BigDecimal(
+                    f.get("reduce_amount") == null || f.get("reduce_amount").isEmpty()
+                            ? "0" : f.get("reduce_amount"));
+            return amount.subtract(reduce).setScale(0, RoundingMode.HALF_UP).longValue();
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    // 申请中的减免金额（0 表示没有在途申请）
+    public static long applyAmount(Map<String, String> f) {
+        if (f == null) {
+            return 0L;
+        }
+        try {
+            return new BigDecimal(f.get("reduce_apply") == null || f.get("reduce_apply").isEmpty()
+                    ? "0" : f.get("reduce_apply")).setScale(0, RoundingMode.HALF_UP).longValue();
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    // 提交减免申请：金额暂存 reduce_apply，同时写一条 pm_approval 走统一审批流，
+    // 审批通过后由 ApprovalDao.decide 把 reduce_apply 挪到 reduce_amount 才真正生效。
+    public static String applyReduce(String id, String amountText, String reason,
+                                     String uid, String uname) {
+        Map<String, String> f = get(id);
+        if (f == null) {
+            return "罚款单不存在";
+        }
+        if (!uid.equals(f.get("user_id"))) {
+            return "只有被罚人本人可以申请减免";
+        }
+        if ("PAID".equals(f.get("status"))) {
+            return "该罚款单已缴纳，无需减免";
+        }
+        if (applyAmount(f) > 0) {
+            return "该罚单已有减免申请正在审批中，请等待处理";
+        }
+        long payable = netAmount(f);
+        long amount;
+        try {
+            amount = Long.parseLong(amountText == null ? "" : amountText.trim());
+        } catch (NumberFormatException e) {
+            return "减免金额必须是整数元";
+        }
+        if (amount <= 0) {
+            return "减免金额必须大于 0";
+        }
+        if (amount > payable) {
+            return "减免金额不能超过应缴金额 " + payable + " 元";
+        }
+        if (reason == null || reason.trim().isEmpty()) {
+            return "请填写减免理由";
+        }
+
+        // 带条件更新：并发或重复提交时只有一次能占住 reduce_apply
+        int rows = Db.update("update pm_fine set reduce_apply=" + amount
+                + " where id=" + id + " and status='UNPAID' and ifnull(reduce_apply,0)=0");
+        if (rows == 0) {
+            return "该罚单状态已变化，请刷新后重试";
+        }
+
+        String title = "罚款减免申请：" + nvl(f.get("project_name")) + " ¥" + amount;
+        String detail = "罚单 #" + id + " 应缴 " + payable + " 元，申请减免 " + amount
+                + " 元。理由：" + reason.trim();
+        Db.update("insert into pm_approval(biz_type,biz_id,title,applicant_id,applicant,"
+                + "status,detail,create_time) values('FINE_REDUCE'," + id + ",'" + sql(title)
+                + "'," + uid + ",'" + sql(uname) + "','PENDING','" + sql(detail)
+                + "','" + Db.now() + "')");
+
+        // 通知管理员/项目经理去审
+        for (Map<String, String> mgr : RemindDao.managers()) {
+            long rid = RemindDao.add(mgr.get("id"), mgr.get("user_name"), "APPROVAL",
+                    "待审批：罚款减免申请", detail, "/approval?action=list");
+            if (rid > 0) {
+                String[] r = WeChatNotifier.send("待审批：罚款减免申请", detail);
+                RemindDao.markWeChat(rid, r[0], r[1]);
+            }
+        }
+        return null;
+    }
+
+    // 导出用：不分页，最多 10000 条
+    public static List<Map<String, String>> exportList(String uid, boolean all, String status) {
+        return Db.query(BASE_SELECT + where(uid, all, status) + " order by f.id desc limit 10000");
+    }
+
+    private static String nvl(String s) {
+        return s == null ? "" : s;
     }
 }

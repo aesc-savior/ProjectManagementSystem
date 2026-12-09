@@ -12,7 +12,10 @@ public class ApprovalDao {
                     + " a.create_time, a.approve_time,"
                     + " ifnull(t.title,'') as task_title, ifnull(p.name,'') as project_name,"
                     + " ifnull(u.user_name,'') as approver_name"
-                    + " from pm_approval a left join pm_task t on t.id=a.biz_id"
+                    + " from pm_approval a"
+                    // biz_id 在不同 biz_type 下指向不同的表：只有 TASK_DELAY 才去连任务表，
+                    // 否则罚款减免的 biz_id（罚单 id）会误连到同 id 的任务上，标题串味
+                    + " left join pm_task t on t.id=a.biz_id and a.biz_type='TASK_DELAY'"
                     + " left join pm_project p on p.id=t.project_id"
                     + " left join pm_user u on u.id=a.approver_id";
 
@@ -177,8 +180,9 @@ public class ApprovalDao {
             return "驳回必须填写意见";
         }
 
+        String bizType = a.get("biz_type");
         String newDate = a.get("new_date");
-        if (pass && "TASK_DELAY".equals(a.get("biz_type"))) {
+        if (pass && "TASK_DELAY".equals(bizType)) {
             if (!isDate(newDate)) {
                 return "该申请缺少有效的新截止日，无法通过";
             }
@@ -195,6 +199,19 @@ public class ApprovalDao {
             return "该申请已被处理，请刷新后查看";
         }
 
+        // PM-087：罚款减免。通过才把「申请金额」挪成「已生效金额」，
+        // 驳回只清掉在途申请，罚单金额不变 —— 放在审批条件更新成功之后，
+        // 保证一次申请只会改一次罚款单。
+        if ("FINE_REDUCE".equals(bizType)) {
+            if (pass) {
+                Db.update("update pm_fine set reduce_amount=ifnull(reduce_apply,0),"
+                        + " reduce_time='" + Db.now() + "', reduce_apply=0"
+                        + " where id=" + a.get("biz_id") + " and status='UNPAID'");
+            } else {
+                Db.update("update pm_fine set reduce_apply=0 where id=" + a.get("biz_id"));
+            }
+        }
+
         // PM-082：结论回写给申请人。放在状态更新成功之后，失败分支不会误发；
         // dedupe 传 false —— 一次申请只可能被处理一次（上面是条件更新），
         // 若按「同人同类型同标题当天一条」去重，同一天批两条就只会收到一条通知。
@@ -203,20 +220,31 @@ public class ApprovalDao {
             taskTitle = a.get("title");
         }
         String oldDate = a.get("old_date");
+        String remindTitle;
         String remindContent;
-        if (pass) {
-            remindContent = "任务「" + taskTitle + "」的截止日"
-                    + (oldDate == null || oldDate.isEmpty() ? "" : "由 " + oldDate + " ")
-                    + "改为 " + newDate;
+        String targetUrl;
+        if ("FINE_REDUCE".equals(bizType)) {
+            remindTitle = pass ? "罚款减免已通过" : "罚款减免被驳回";
+            remindContent = pass
+                    ? taskTitle + " 已通过审批，请按减免后的金额缴纳。"
+                    : taskTitle + " 被驳回，意见：" + (opinion == null ? "" : opinion.trim());
+            targetUrl = "/fine?action=list&id=" + a.get("biz_id");
         } else {
-            remindContent = "任务「" + taskTitle + "」的延期申请被驳回，意见："
-                    + (opinion == null ? "" : opinion.trim());
+            remindTitle = pass ? "延期申请已通过" : "延期申请被驳回";
+            if (pass) {
+                remindContent = "任务「" + taskTitle + "」的截止日"
+                        + (oldDate == null || oldDate.isEmpty() ? "" : "由 " + oldDate + " ")
+                        + "改为 " + newDate;
+            } else {
+                remindContent = "任务「" + taskTitle + "」的延期申请被驳回，意见："
+                        + (opinion == null ? "" : opinion.trim());
+            }
+            // target_url 存 PC 的相对路径：PC 的「去处理」直接跳到审批列表，
+            // 小程序端从 query 里取 id 转成 /pages/approval/detail
+            targetUrl = "/approval?action=list&id=" + id;
         }
-        // target_url 存 PC 的相对路径：PC 的「去处理」直接跳到审批列表，
-        // 小程序端从 query 里取 id 转成 /pages/approval/detail
         RemindDao.add(a.get("applicant_id"), a.get("applicant"), "APPROVAL",
-                pass ? "延期申请已通过" : "延期申请被驳回",
-                remindContent, "/approval?action=list&id=" + id, false);
+                remindTitle, remindContent, targetUrl, false);
         return null;
     }
 }
