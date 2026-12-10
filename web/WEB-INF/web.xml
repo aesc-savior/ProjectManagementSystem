@@ -165,10 +165,15 @@
         <url-pattern>/stat</url-pattern>
     </servlet-mapping>
 
-    <!-- 用户管理 -->
+    <!-- 用户管理（含 PM-099 批量导入，multipart 配置） -->
     <servlet>
         <servlet-name>user</servlet-name>
         <servlet-class>pm.web.UserServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>5242880</max-file-size>
+            <max-request-size>6291456</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
     </servlet>
     <servlet-mapping>
         <servlet-name>user</servlet-name>
