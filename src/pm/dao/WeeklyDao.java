@@ -45,6 +45,54 @@ public class WeeklyDao {
         return base + (ext == null || ext.isEmpty() ? "" : "." + ext);
     }
 
+    // 附件下载统一命名：{日期}-{第X周周报}-{汇报人}
+    // 日期取提交日期，未提交（草稿）时退回建档日期，都没有则取当天
+    public static String downloadName(Map<String, String> row, String ext) {
+        String date = datePart(row == null ? null : row.get("submit_time"));
+        if (date.isEmpty()) {
+            date = datePart(row == null ? null : row.get("create_time"));
+        }
+        if (date.isEmpty()) {
+            date = LocalDate.now().toString();
+        }
+        String who = cleanName(row == null ? null : row.get("user_name"));
+        if (who.isEmpty()) {
+            who = "未知汇报人";
+        }
+        String base = date + "-第" + weekIndex(row == null ? null : row.get("week_no")) + "周周报-" + who;
+        return base + (ext == null || ext.isEmpty() ? "" : "." + ext);
+    }
+
+    // "2026-W50" -> "50"；格式异常时退回当前周，保证文件名始终可读
+    private static String weekIndex(String weekNo) {
+        if (weekNo != null && weekNo.matches("\\d{4}-W\\d{2}")) {
+            return String.valueOf(Integer.parseInt(weekNo.substring(6)));
+        }
+        LocalDate d = LocalDate.now();
+        return String.valueOf(d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR));
+    }
+
+    // 从 "2026-12-10 17:11:52" 之类的写法里取出 yyyy-MM-dd
+    private static String datePart(String ts) {
+        if (ts == null) {
+            return "";
+        }
+        String s = ts.trim().replace('/', '-');
+        if (s.length() >= 10 && s.substring(0, 10).matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return s.substring(0, 10);
+        }
+        return "";
+    }
+
+    // 去掉文件名非法字符，避免各系统下载失败
+    private static String cleanName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String s = name.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "").trim();
+        return s.length() > 40 ? s.substring(0, 40) : s;
+    }
+
     public static String buildWhere(String projectId, String userId, String weekNo, String status,
                                     String uid, boolean all) {
         List<String> w = new ArrayList<String>();

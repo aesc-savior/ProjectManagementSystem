@@ -545,7 +545,7 @@ public class WeeklyServlet extends HttpServlet {
             resp.sendError(404, "附件文件不存在");
             return;
         }
-        // 下载附件时优先用上传时的原始文件名（attach_name）
+        // 下载附件统一自动命名：{日期}-{第X周周报}-{汇报人}，仅保留原扩展名
         String original = row.get("attach_name");
         if (original == null) {
             original = "";
@@ -557,17 +557,16 @@ public class WeeklyServlet extends HttpServlet {
         original = original.replace("\"", "").replace("\r", "").replace("\n", "").trim();
         String suffix = "";
         int dot = original.lastIndexOf('.');
-        if (dot > -1) {
+        if (dot > -1 && dot < original.length() - 1) {
             suffix = original.substring(dot + 1);
         }
-        if (original.isEmpty()) {
-            original = WeeklyDao.fileName(row.get("project_no"), row.get("week_no"),
-                    row.get("user_name"), 1, suffix);
-        }
-        String fallback = "weekly" + (suffix.isEmpty() ? "" : "." + suffix);
+        String download = WeeklyDao.downloadName(row, suffix);
+        String weekTag = WeeklyDao.weekCompact(row.get("week_no"));
+        String fallback = "weekly" + (weekTag.isEmpty() ? "" : "-" + weekTag)
+                + (suffix.isEmpty() ? "" : "." + suffix);
         resp.setContentType("application/octet-stream");
         resp.setHeader("Content-Disposition", "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''"
-                + URLEncoder.encode(original, "UTF-8").replace("+", "%20"));
+                + URLEncoder.encode(download, "UTF-8").replace("+", "%20"));
         try (InputStream in = new FileInputStream(file); OutputStream out = resp.getOutputStream()) {
             byte[] buf = new byte[8192];
             int len;
@@ -575,7 +574,7 @@ public class WeeklyServlet extends HttpServlet {
                 out.write(buf, 0, len);
             }
         }
-        LogDao.write(uid, Web.uname(req), "DOWNLOAD", "weekly:" + row.get("id"), "下载周报附件：" + original, "");
+        LogDao.write(uid, Web.uname(req), "DOWNLOAD", "weekly:" + row.get("id"), "下载周报附件：" + download, "");
     }
 
     // 导出
