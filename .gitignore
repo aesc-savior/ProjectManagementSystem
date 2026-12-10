@@ -24,3 +24,5 @@ desktop.ini
 # ---------- 本地配置（含密码，不要提交） ----------
 local.properties
 src/pm-local.properties
+
+# ---------- 说明：构建产物与本地环境 ----------
