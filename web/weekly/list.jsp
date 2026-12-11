@@ -52,6 +52,7 @@
     </div>
     <div class="flex">
         <a class="btn" href="<%= ctx %>/weekly?action=stat&weekNo=<%= h(statWeek) %>">提交统计</a>
+        <a class="btn" href="<%= ctx %>/weekly?action=stat&weekNo=<%= h(statWeek) %>#progressTrend">完成度趋势</a>
         <a class="btn" href="<%= ctx %>/weekly?action=export&scope=list<%= expQs %>">导出 Excel</a>
         <% if (!projects.isEmpty() && !isViewer) { %>
         <a class="btn btn-primary" href="<%= ctx %>/weekly?action=addForm&projectId=<%= Web.enc(fProjectId.isEmpty() ? projects.get(0).get("id") : fProjectId) %>">+ 填写周报</a>
@@ -163,6 +164,7 @@
             <th><a href="<%= ctx %>/weekly?action=list&sort=member&order=<%= "member".equals(fSort) ? nextOrder : "asc" %><%= baseQs %>">成员</a></th>
             <th><a href="<%= ctx %>/weekly?action=list&sort=week&order=<%= "week".equals(fSort) ? nextOrder : "desc" %><%= baseQs %>">周次</a></th>
             <th><a href="<%= ctx %>/weekly?action=list&sort=hours&order=<%= "hours".equals(fSort) ? nextOrder : "desc" %><%= baseQs %>">工时</a></th>
+            <th>完成度</th>
             <th><a href="<%= ctx %>/weekly?action=list&sort=status&order=<%= "status".equals(fSort) ? nextOrder : "asc" %><%= baseQs %>">状态</a></th>
             <th><a href="<%= ctx %>/weekly?action=list&sort=submit&order=<%= "submit".equals(fSort) ? nextOrder : "desc" %><%= baseQs %>">提交时间</a></th>
             <th>评语</th>
@@ -184,6 +186,15 @@
             <td><%= h(r.get("user_name")) %></td>
             <td class="mono"><%= h(r.get("week_no")) %></td>
             <td><%= h(r.get("hours")) %> h</td>
+            <td class="nowrap"><%
+                String prText = r.get("progress") == null ? "" : r.get("progress");
+                double pv = -1;
+                try { if (!prText.isEmpty()) pv = Double.parseDouble(prText); } catch (Exception ignore) { }
+                if (pv < 0) {
+            %><span class="muted">未填报</span><% } else { %>
+                <div class="bar-track" style="width:64px;display:inline-block;vertical-align:middle"><div class="bar-fill" style="width:<%= (int) Math.min(100, pv) %>%"></div></div>
+                <span class="mono" style="font-size:12px;margin-left:6px"><%= (int) Math.round(pv) %>%</span>
+            <% } %></td>
             <td><span class="<%= weekStatusBadge(r.get("status")) %>"><%= weekStatusText(r.get("status")) %></span></td>
             <td class="nowrap"><%= h(r.get("submit_time")) %></td>
             <td><%= h(r.get("review")) %><% if (!r.get("score").isEmpty()) { %> <span class="tag"><%= h(r.get("score")) %> 分</span><% } %>

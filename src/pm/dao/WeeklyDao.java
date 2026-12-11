@@ -11,7 +11,7 @@ public class WeeklyDao {
 
     private static final String BASE_SELECT =
             "select w.id, w.project_id, w.user_id, w.week_no, w.done_text, w.plan_text, w.issue_text,"
-                    + " w.hours, w.status, w.review, w.score, w.submit_time, w.create_time,"
+                    + " w.hours, w.progress, w.status, w.review, w.score, w.submit_time, w.create_time,"
                     + " w.reviewer, w.review_time, w.attach_name, w.attach_path, w.attach_size, w.withdraw_time,"
                     + " p.project_no, p.name as project_name, u.user_name"
                     + " from pm_weekly w join pm_project p on p.id=w.project_id"
@@ -190,6 +190,26 @@ public class WeeklyDao {
     // 新增或修改；返回周报 id。仅草稿/退回态允许改写（PM-032）
     // 返回 null 表示“没有真正写入”（状态已被改、或撞了同人同周唯一键），
     // 调用方必须据此给出失败提示，不能一律报“保存成功”。
+    // 完成度取值：空 / 非数字 / 越界(0~100) 一律写 NULL（视为未填报），合法值统一两位小数
+    private static String progressValue(String v) {
+        if (v == null) {
+            return "null";
+        }
+        String t = v.trim();
+        if (t.isEmpty() || !t.matches("\\d{1,3}(\\.\\d{1,2})?")) {
+            return "null";
+        }
+        try {
+            double d = Double.parseDouble(t);
+            if (d < 0 || d > 100) {
+                return "null";
+            }
+            return String.format(java.util.Locale.ROOT, "%.2f", d);
+        } catch (NumberFormatException e) {
+            return "null";
+        }
+    }
+
     public static String save(String id, Map<String, String> p) {
         String projectId = Db.isId(p.get("projectId")) ? p.get("projectId") : "0";
         String userId = Db.isId(p.get("userId")) ? p.get("userId") : "0";
@@ -201,16 +221,19 @@ public class WeeklyDao {
         if (!hours.matches("\\d{1,3}(\\.\\d{1,2})?")) {
             hours = "0";
         }
+        // 完成度：空值写 NULL（表示未填报），越界或非数字一律视为未填报，由 Servlet 负责提示
+        String progressSql = progressValue(p.get("progress"));
         if (Db.isId(id)) {
             int n = Db.update("update pm_weekly set done_text='" + done + "', plan_text='" + plan + "', issue_text='"
-                    + issue + "', hours=" + hours + " where id=" + id
+                    + issue + "', hours=" + hours + ", progress=" + progressSql + " where id=" + id
                     + " and status in ('DRAFT','REJECTED')");
             return n > 0 ? id : null;
         }
         try {
             Db.update("insert into pm_weekly(project_id,user_id,week_no,done_text,plan_text,issue_text,hours,"
-                    + "status,create_time) values(" + projectId + "," + userId + ",'" + weekNo + "','"
-                    + done + "','" + plan + "','" + issue + "'," + hours + ",'DRAFT','" + Db.now() + "')");
+                    + "progress,status,create_time) values(" + projectId + "," + userId + ",'" + weekNo + "','"
+                    + done + "','" + plan + "','" + issue + "'," + hours + "," + progressSql
+                    + ",'DRAFT','" + Db.now() + "')");
         } catch (RuntimeException e) {
             // 并发提交时唯一键 uk_week 会拦下第二次插入，这里转成“已存在”而不是 500
             String m = e.getMessage() == null ? "" : e.getMessage();
@@ -342,6 +365,31 @@ public class WeeklyDao {
                 + ProjectDao.scope(uid, all) + " order by p.id");
     }
 
+    // 项目完成度（期中评估）：完成度来自组长填报，系统只做取数与汇总，不对周报文本做任何推断。
+    // 取数规则：只认「已提交/已审核」且有填报值的周报；按周次倒序取最新一周，
+    //          同一周优先项目负责人填报的那份，其次取较晚提交的一份（id 倒序）。
+    // 附带任务完成率（pm_task 已完成/全部），与填报值对照，用于发现口径偏差。
+    public static List<Map<String, String>> progressByProject(String uid, boolean all) {
+        return Db.query("select p.id as project_id, p.project_no, p.name as project_name, p.status,"
+                + " o.user_name as owner_name,"
+                + " w.week_no as last_week, w.progress as progress, w.submit_time,"
+                + " ru.user_name as reporter_name,"
+                + " (select count(*) from pm_task t where t.project_id=p.id and t.del_flag=0) as task_all,"
+                + " (select count(*) from pm_task t where t.project_id=p.id and t.del_flag=0"
+                + "   and t.status='DONE') as task_done"
+                + " from pm_project p"
+                + " left join pm_user o on o.id=p.owner_id"
+                + " left join pm_weekly w on w.id=("
+                + "   select w2.id from pm_weekly w2"
+                + "   where w2.project_id=p.id and w2.progress is not null"
+                + "     and w2.status in ('SUBMITTED','REVIEWED')"
+                + "   order by w2.week_no desc, (w2.user_id=p.owner_id) desc, w2.id desc limit 1)"
+                + " left join pm_user ru on ru.id=w.user_id"
+                + " where p.del_flag=0 and p.status in ('RUNNING','PAUSED','PENDING')"
+                + ProjectDao.scope(uid, all)
+                + " order by p.id");
+    }
+
     // 近 N 个自然周的提交情况（PM-037 出图用）
     // 与“提交率”同口径：分母是当前应交人数，缺席的周补 0，避免只画出“有数据的周”
     public static List<Map<String, String>> trend(int weeks, String uid, boolean all) {
@@ -381,6 +429,81 @@ public class WeeklyDao {
             m.put("done_cnt", done.containsKey(w) ? done.get(w) : "0");
             m.put("due_cnt", String.valueOf(due));
             out.add(m);
+        }
+        return out;
+    }
+
+    // 完成度随周次变化（趋势图用），返回近 n 周且按时间正序（旧 → 新）。
+    // 口径与「项目完成度（期中评估）」保持一致：只认状态为「已提交/已审核」且有填报值的周报。
+    // projectId 为空 → 全局基线：每周先按项目去重（同周同项目取一条，负责人优先、id 倒序），
+    //                再对当周有填报的项目求算术平均；非空 → 只取该项目。
+    // 无填报的周 progress 返回空串，由页面断开曲线：不对缺口做插值，避免把估算值当成实测值。
+    public static List<Map<String, String>> progressTrend(String projectId, int weeks, String uid, boolean all) {
+        int n = Math.max(1, Math.min(weeks, 52));
+        List<String> weekList = new ArrayList<String>();
+        List<String> quoted = new ArrayList<String>();
+        LocalDate d = LocalDate.now();
+        for (int i = n - 1; i >= 0; i--) {
+            LocalDate x = d.minusWeeks(i);
+            String w = x.get(IsoFields.WEEK_BASED_YEAR) + "-W"
+                    + String.format("%02d", x.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR));
+            weekList.add(w);
+            quoted.add("'" + w + "'");
+        }
+        boolean one = projectId != null && !projectId.trim().isEmpty();
+        List<Map<String, String>> rows = Db.query("select w.week_no, w.project_id, w.progress"
+                + " from pm_weekly w join pm_project p on p.id=w.project_id"
+                + " where p.del_flag=0 and w.progress is not null"
+                + " and w.status in ('SUBMITTED','REVIEWED')"
+                + " and w.week_no in (" + String.join(",", quoted) + ")"
+                + (one ? " and w.project_id=" + Db.esc(projectId.trim()) : "")
+                + ProjectDao.scope(uid, all)
+                + " order by w.week_no, w.project_id, (w.user_id=p.owner_id) desc, w.id desc");
+
+        // 周次 → (项目 → 该周采用的完成度)，同周同项目只保留排序后的第一条
+        Map<String, Map<String, Double>> shard = new java.util.HashMap<String, Map<String, Double>>();
+        for (Map<String, String> r : rows) {
+            String w = r.get("week_no");
+            String pid = r.get("project_id");
+            if (w == null || w.isEmpty() || pid == null || pid.isEmpty()) {
+                continue;
+            }
+            double v;
+            try {
+                v = Double.parseDouble(r.get("progress"));
+            } catch (Exception ignore) {
+                continue;
+            }
+            if (v < 0 || v > 100) {
+                continue;
+            }
+            Map<String, Double> m = shard.get(w);
+            if (m == null) {
+                m = new java.util.LinkedHashMap<String, Double>();
+                shard.put(w, m);
+            }
+            if (!m.containsKey(pid)) {
+                m.put(pid, v);
+            }
+        }
+
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (String w : weekList) {
+            Map<String, String> o = new java.util.LinkedHashMap<String, String>();
+            o.put("week_no", w);
+            Map<String, Double> m = shard.get(w);
+            if (m == null || m.isEmpty()) {
+                o.put("progress", "");
+                o.put("projects", "0");
+            } else {
+                double sum = 0;
+                for (Double v : m.values()) {
+                    sum += v;
+                }
+                o.put("progress", String.format(java.util.Locale.ROOT, "%.1f", sum / m.size()));
+                o.put("projects", String.valueOf(m.size()));
+            }
+            out.add(o);
         }
         return out;
     }

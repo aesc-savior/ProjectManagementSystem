@@ -13,7 +13,7 @@
 |---|---|
 | JDK | 17 |
 | Web 容器 | Tomcat 10.1（Servlet 6，`jakarta.servlet.*`） |
-| 页面 | JSP + 手写 CSS（`web/assets/css/app.css`），无前端构建 |
+| 页面 | JSP + 手写 CSS（`web/assets/css/app.css`），无前端构建；统计图表由服务端生成内联 SVG，不引入图表库 |
 | 数据访问 | 原生 JDBC + 拼接 SQL（课程框架风格） |
 | 数据库 | MySQL 8.0，库名 `pm`，表前缀 `pm_`，utf8mb4 |
 | 密码 | 随机盐 + MD5(盐+密码)，`pm.util.PasswordUtil` |
@@ -27,10 +27,13 @@
 | 首页概览 | 可见项目数、我的待办、待我审批、未缴罚款、项目状态图、逾期任务 | PM-096 等 |
 | 项目 | 建档（编号自动）、编辑、状态流转、归档、删除、成员管理、组合查询 + 自定义排序 + 分页、详情 | PM-001～PM-013 |
 | 任务 | 创建、WBS 父子任务、负责人、优先级、状态/进度、父任务进度自动汇总、组合查询、进度快更 | PM-014～PM-029 |
-| 周报 | 填写（含附件）、文件名规范化 `项目编号-YYYYWW-姓名-周报`、提交/撤回/退回后重提、评语评分（退回必填理由）、四种条件查询 + 六维排序、工时合计、未交名单标识、清单/未交名单/单份 Excel 导出（单份另含 Word 版）、打印视图、提交统计与近 6 周趋势、一键催交 + 每周五 18:00 定时提醒（站内 + 企业微信双通道） | PM-030～PM-038 |
+| 周报 | 填写（含附件）、文件名规范化 `项目编号-YYYYWW-姓名-周报`、附件下载自动命名 `{日期}-{第X周周报}-{汇报人}`、提交/撤回/退回后重提、评语评分（退回必填理由）、四种条件查询 + 六维排序、工时合计、未交名单标识、清单/未交名单/单份 Excel 导出（单份另含 Word 版）、打印视图、本周累计完成度填报（0~100，提交时必填）、提交统计与近 6 周趋势、项目完成度（期中评估）+ 完成度周次趋势图、一键催交 + 每周五 18:00 定时提醒（站内 + 企业微信双通道） | PM-030～PM-038 |
 | 站内提醒 | 周报催交提醒汇总，支持未读计数、标记已读、一键跳转处理 | 支撑 PM-038 |
 | 文档 | 上传（类型白名单）、下载、删除、按项目/关键词查询、同名自动版本号 | PM-039～PM-048 |
 | 公告 | 发布（全员/项目）、签收、签收人数、删除、查询 | PM-049～PM-055 |
+| 会议 | 会议建档/编辑/详情、回执（参加/请假）、附件、取消、纪要编写、打印与打印列表、Excel 导出、会后待办同步 | PM-056～PM-062 |
+| 讨论区 | 按项目发帖、回复、查看 | — |
+| 待办 | 个人待办增改查、标记完成 | — |
 | 审批 | 任务延期申请（新截止日 + 原因）、待我审批、通过/驳回（通过后自动改任务截止日） | PM-080～PM-087 |
 | 罚款 | 按超期天数 ×100 元生成罚款单、模拟微信支付、台账 | PM-084～PM-087 |
 | 资产 | 台账登记/编辑、状态变更、领用申请与审批、归还登记、库存预警、CSV 导出与打印 | PM-063～PM-067 |
@@ -40,31 +43,43 @@
 | 日志 | 登录、增删改、提交、审批、上传下载、支付留痕，可按动作/关键词筛 | PM-104 |
 | 第三方接口 | `GET /api/projects?status=&type=`、`GET /api/projects/{id}`、`DELETE /api/projects/{id}`，Bearer Token | PM-109 |
 
-**尚未实现（下一步按 SRS 补）**：会议与纪要（PM-056～PM-062）、甘特图（PM-024）、个人/团队驾驶舱（PM-096/097 的图形化版本）、微信小程序端（PM-112～PM-123）、真实微信支付（当前为模拟）、气象采集、备份恢复、字典配置。
+**尚未实现（下一步按 SRS 补）**：甘特图（PM-024）、个人/团队驾驶舱（PM-096/097 的图形化版本）、真实微信支付（当前为模拟）、气象采集、备份恢复、字典配置。
+
+小程序端已具备登录、项目、任务、周报、审批、罚款、公告、消息与个人中心页面，接口说明见 `docs/mp-api.md`。
 
 ## 三、目录结构
 
 ```
-ArchivesManagementSystem（目录名暂未改，项目内容已是 PM 系统）
-├─ sql/pm.sql                 建库建表 + 演示数据（4 账号、5 项目、10 任务、5 周报）
-├─ sql/pm_v2_weekly.sql      增量升级脚本（已有库补周报附件字段和提醒表，不删数据）
-├─ sql/upgrade_asset_contract.sql  增量升级脚本（资产与合同建表 + 幂等演示数据，可重复执行）
+ProjectManagementSystem
+├─ sql/
+│  ├─ pm.sql                       建库建表 + 演示数据（4 账号、5 项目、10 任务、5 周报）
+│  ├─ pm_v2_weekly.sql             增量：周报附件与审核字段、站内提醒表
+│  ├─ upgrade_weekly_progress.sql  增量：周报「本周累计完成度」列 + 联合索引（幂等）
+│  ├─ upgrade_asset_contract.sql   增量：资产与合同建表 + 幂等演示数据
+│  └─ upgrade_*.sql                其余按模块的增量脚本，均可重复执行
 ├─ src/pm/
-│  ├─ dao/                    Db / UserDao / ProjectDao / TaskDao / WeeklyDao / DocDao / NoticeDao / ApprovalDao / FineDao / AssetDao / ContractDao / LogDao / RemindDao
-│  ├─ filter/LoginFilter.java 未登录跳登录页；/api/* 交 ApiServlet 校验 Token
-│  ├─ util/PasswordUtil.java  盐 + MD5
-│  ├─ util/WeeklyRemindJob.java  周报催交定时任务（每周五 18:00，-Dpm.remind.enabled=false 可关）
-│  └─ web/                    Auth / Project / Task / Weekly / Doc / Notice / Approval / Fine / Asset / Contract / Stat / User / Log / Remind / Api
+│  ├─ dao/                        Db / UserDao / ProjectDao / TaskDao / TaskCommentDao / TaskDependencyDao /
+│  │                              WeeklyDao / DocDao / NoticeDao / MeetingDao / MeetingMinuteDao / DiscussionDao /
+│  │                              TodoDao / ApprovalDao / FineDao / AssetDao / ContractDao / StatDao / LogDao / RemindDao
+│  ├─ filter/LoginFilter.java     未登录跳登录页；/api/* 交 ApiServlet 校验 Token
+│  ├─ util/PasswordUtil.java      盐 + MD5
+│  ├─ util/WeeklyRemindJob.java   周报催交定时任务（每周五 18:00，-Dpm.remind.enabled=false 可关）
+│  └─ web/                        Auth / Project / Task / Weekly / Doc / Notice / Meeting / Discussion / Todo /
+│                                 Approval / Fine / Asset / Contract / Stat / User / Log / Remind / Api / Attachment
 ├─ web/
 │  ├─ login.jsp  index.jsp  home/index.jsp
-│  ├─ project/  task/  weekly/  doc/  notice/  approval/  fine/  asset/  contract/  stat/  user/  log/  remind/
-│  ├─ WEB-INF/web.xml         过滤器 + 15 个 Servlet 映射 + listener + multipart
-│  ├─ WEB-INF/inc/head.jspf   公共头（菜单按角色 + 标签辅助方法 + 未读提醒计数）
+│  ├─ project/  task/  weekly/  doc/  notice/  meeting/  discussion/  todo/
+│  ├─ approval/  fine/  asset/  contract/  stat/  user/  log/  remind/
+│  ├─ WEB-INF/web.xml             过滤器 + 17 个 Servlet 映射 + listener + multipart
+│  ├─ WEB-INF/inc/head.jspf       公共头（菜单按角色 + 标签辅助方法 + 未读提醒计数）
 │  ├─ WEB-INF/inc/asset-contract.jspf  资产与合同页面专用文案助手（独立增量，不改公共头）
-│  ├─ WEB-INF/inc/foot.jspf   公共尾
-│  ├─ WEB-INF/classes/pm/     已编译 class（手工部署用；IDEA 会覆盖）
+│  ├─ WEB-INF/inc/foot.jspf       公共尾
+│  ├─ WEB-INF/classes/pm/         已编译 class（手工部署用；IDEA 会覆盖）
 │  └─ assets/css/app.css
-├─ docs/asset-contract.md    资产与合同模块增量接入说明
+├─ miniprogram/                   微信小程序端（登录/项目/任务/周报/审批/罚款/公告/消息/我的）
+├─ docs/
+│  ├─ asset-contract.md           资产与合同模块增量接入说明
+│  └─ mp-api.md                   小程序接口说明
 └─ 项目管理系统-需求规格说明书（V1.0）.docx
    项目管理系统-功能清单台账.xlsx
    项目管理系统-功能清单.docx
@@ -88,6 +103,15 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/pm_v2_weekly.sql
 ```
 
 它只做两件事：给 `pm_weekly` 补附件与审核字段、新建站内提醒表；不删除任何既有记录。
+
+**启用项目完成度（期中评估）**：再执行（幂等，可重复执行）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_weekly_progress.sql
+```
+
+给 `pm_weekly` 增加 `progress DECIMAL(5,2)`（本周累计完成度，0~100）与 `idx_weekly_progress` 联合索引。
+该脚本首行是 `USE pm;`，若库名不同（例如本地演示库 `pm_local`）请先改这一行，否则会加到另一个库上。
 
 **启用资产与合同模块**：再执行增量脚本（建表 + 幂等演示数据，可重复执行）：
 
@@ -168,15 +192,18 @@ curl -X DELETE -H "Authorization: Bearer pm-demo-token" \
 - **项目状态**：`PENDING → RUNNING → PAUSED/DONE/CANCELED → ARCHIVED`，归档后只读。
 - **任务进度**：父任务进度 = 子任务平均进度；任务 100% 自动置 `DONE`。
 - **周报**：同一人同一项目同一周唯一；提交后锁定，可被项目经理退回重写。
+- **项目完成度**：唯一数据源是周报里的「本周累计完成度」，由填报人手工填写（0~100 的累计值，不是周增量），系统不做任何文本推断。汇总时只认已提交/已审核记录，同周同项目只取一条（负责人填报优先、其次较晚提交）；未填报的项目不按 0 计入平均。任务完成率由任务台账统计，仅作偏差对照，不参与完成度计算。
+- **完成度趋势图**：服务端生成内联 SVG，不依赖任何前端图表库；缺填报的周保留 X 轴刻度但曲线断开，跨缺口用虚线连接，不做插值。
 - **文档版本**：同项目同名文件重复上传，版本号自动 +1。
 - **罚款**：超期天数 × 100 元；同一项目只允许一张未缴罚款单；支付为模拟回调（`trade_no=MOCK...`）。
 - **日志**：写日志失败不影响主流程（`LogDao` 内部捕获）。
 
 ## 八、已知限制
 
-- 会议与纪要、甘特图、驾驶舱、小程序尚未实现；
+- 甘特图、个人/团队驾驶舱尚未实现；
 - 资产与合同模块已从侧边栏「工作区」进入，页内可切换资产台账与合同台账（详见 `docs/asset-contract.md`）；
 - 微信支付、订阅消息为模拟，未接入真实商户号/AppID；
+- 项目完成度依赖人工填报，系统只能校验取值范围与提交完整性，不能验证真实性，需结合任务完成率偏差判断；
 - SQL 为字符串拼接（课程项目风格），生产应改 PreparedStatement；
 - 上传目录默认在系统临时目录，正式部署请设置 `-Dpm.upload.dir`；
 - 旧档案系统的表 `archive` 未被删除，如需清理请自行 `drop database archive`。

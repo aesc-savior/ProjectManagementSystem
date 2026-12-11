@@ -74,13 +74,20 @@
         </tr>
         <tr>
             <th>工时</th><td><%= e(r.get("hours")) %> 小时</td>
+            <th>完成度</th><td><%
+                String pvText = r.get("progress") == null ? "" : r.get("progress");
+                if (pvText.trim().isEmpty()) {
+            %>未填报<% } else { %><%= e(pvText) %>%<% } %></td>
+        </tr>
+        <tr>
             <th>状态</th><td><%= "SUBMITTED".equals(r.get("status")) ? "已提交"
                     : ("REVIEWED".equals(r.get("status")) ? "已审核"
                     : ("REJECTED".equals(r.get("status")) ? "已退回" : "草稿")) %></td>
+            <th>提交时间</th><td><%= e(r.get("submit_time")) %></td>
         </tr>
         <tr>
-            <th>提交时间</th><td><%= e(r.get("submit_time")) %></td>
             <th>审核人</th><td><%= e(r.get("reviewer")) %></td>
+            <th>审核评分</th><td><%= r.get("score").isEmpty() ? "—" : e(r.get("score")) + " 分" %></td>
         </tr>
     </table>
 

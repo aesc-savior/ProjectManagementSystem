@@ -116,9 +116,19 @@ public class WeeklyServlet extends HttpServlet {
             }
             req.setAttribute("weekNo", weekNo);
             req.setAttribute("statRows", WeeklyDao.statByProject(weekNo, uid, all));
+            req.setAttribute("progressRows", WeeklyDao.progressByProject(uid, all));
             req.setAttribute("missing", WeeklyDao.missing("", weekNo, uid, all));
             req.setAttribute("trend", WeeklyDao.trend(6, uid, all));
             req.setAttribute("projects", ProjectDao.forSelect(uid, all));
+            // 完成度趋势图：默认全部项目平均、近 12 周；周数只接受 6/12/26，避免任意值拖垮查询
+            String trendPid = Web.p(req, "trendPid");
+            int trendWeeks = Web.i(req, "trendWeeks", 12);
+            if (trendWeeks != 6 && trendWeeks != 12 && trendWeeks != 26) {
+                trendWeeks = 12;
+            }
+            req.setAttribute("trendPid", trendPid);
+            req.setAttribute("trendWeeks", trendWeeks);
+            req.setAttribute("progressTrend", WeeklyDao.progressTrend(trendPid, trendWeeks, uid, all));
             req.getRequestDispatcher("/weekly/stat.jsp").forward(req, resp);
             return;
         }
@@ -219,6 +229,19 @@ public class WeeklyServlet extends HttpServlet {
                     return;
                 }
             }
+            // 完成度：由填报人（组长）提供，保存时允许留空，提交时必须已填
+            String progressText = Web.p(req, "progress");
+            if (!progressText.isEmpty()) {
+                String pv = progressText.trim();
+                if (!pv.matches("\\d{1,3}(\\.\\d{1,2})?")) {
+                    redirect(req, resp, "/weekly?action=list", "完成度必须是数字");
+                    return;
+                }
+                if (Double.parseDouble(pv) < 0 || Double.parseDouble(pv) > 100) {
+                    redirect(req, resp, "/weekly?action=list", "完成度应在 0~100 之间");
+                    return;
+                }
+            }
             // 已提交/已审核的周报不允许直接改写（PM-032）
             if (!id.isEmpty()) {
                 Map<String, String> old = WeeklyDao.get(id);
@@ -257,6 +280,7 @@ public class WeeklyServlet extends HttpServlet {
             p.put("plan", Web.p(req, "plan"));
             p.put("issue", Web.p(req, "issue"));
             p.put("hours", Web.p(req, "hours"));
+            p.put("progress", Web.p(req, "progress"));
             String savedId = WeeklyDao.save(id, p);
             if (savedId == null) {
                 // 状态刚被改（另一个标签页提交/审核）或撞了唯一键，不能再假装成功
@@ -280,6 +304,11 @@ public class WeeklyServlet extends HttpServlet {
             }
             if (w.get("done_text") == null || w.get("done_text").trim().isEmpty()) {
                 redirect(req, resp, "/weekly?action=editForm&id=" + id, "请先填写「本周完成」再提交");
+                return;
+            }
+            // 完成度是项目完成度的唯一数据来源，未填报不允许提交，否则统计口径会缺口
+            if (w.get("progress") == null || w.get("progress").trim().isEmpty()) {
+                redirect(req, resp, "/weekly?action=editForm&id=" + id, "请先填写「本周累计完成度」再提交");
                 return;
             }
             WeeklyDao.submit(id);
@@ -588,11 +617,13 @@ public class WeeklyServlet extends HttpServlet {
                 uid, all, Web.p(req, "sort"), Web.p(req, "order"));
         // 导出列与页面表格保持一致（PM-035）
         List<String> headers = Arrays.asList("项目编号", "项目名称", "成员", "周次", "工时(h)",
-                "状态", "提交时间", "审核人", "评语", "评分", "附件");
+                "完成度(%)", "状态", "提交时间", "审核人", "评语", "评分", "附件");
         List<List<String>> data = new ArrayList<List<String>>();
         for (Map<String, String> r : rows) {
+            String pg = r.get("progress") == null ? "" : r.get("progress").trim();
             data.add(Arrays.asList(r.get("project_no"), r.get("project_name"), r.get("user_name"),
-                    r.get("week_no"), r.get("hours"), statusText(r.get("status")),
+                    r.get("week_no"), r.get("hours"), pg.isEmpty() ? "未填报" : pg,
+                    statusText(r.get("status")),
                     r.get("submit_time"), r.get("reviewer"), r.get("review"), r.get("score"),
                     r.get("attach_name")));
         }
@@ -683,10 +714,13 @@ public class WeeklyServlet extends HttpServlet {
                 + esc(r.get("project_name")) + "</td></tr>");
         w.println("<tr><th>提交人</th><td>" + esc(r.get("user_name")) + "</td><th>周次</th><td>"
                 + esc(r.get("week_no")) + "</td></tr>");
-        w.println("<tr><th>工时</th><td>" + esc(r.get("hours")) + " 小时</td><th>状态</th><td>"
-                + esc(statusText(r.get("status"))) + "</td></tr>");
-        w.println("<tr><th>提交时间</th><td>" + esc(r.get("submit_time")) + "</td><th>审核人</th><td>"
-                + esc(r.get("reviewer")) + "</td></tr>");
+        w.println("<tr><th>工时</th><td>" + esc(r.get("hours")) + " 小时</td><th>完成度</th><td>"
+                + (r.get("progress") == null || r.get("progress").trim().isEmpty()
+                    ? "未填报" : esc(r.get("progress")) + "%") + "</td></tr>");
+        w.println("<tr><th>状态</th><td>" + esc(statusText(r.get("status")))
+                + "</td><th>提交时间</th><td>" + esc(r.get("submit_time")) + "</td></tr>");
+        w.println("<tr><th>审核人</th><td>" + esc(r.get("reviewer")) + "</td><th>审核评分</th><td>"
+                + (r.get("score").isEmpty() ? "—" : esc(r.get("score")) + " 分") + "</td></tr>");
         w.println("</table>");
         w.println("<h3>一、本周完成</h3><p>" + esc(r.get("done_text")) + "</p>");
         w.println("<h3>二、下周计划</h3><p>" + esc(r.get("plan_text")) + "</p>");
