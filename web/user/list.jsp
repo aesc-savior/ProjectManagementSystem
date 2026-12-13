@@ -2,6 +2,15 @@
 <%@ page import="pm.dao.*,java.util.*" %>
 <% String pageTitle = "用户管理"; String active = "user"; %>
 <%@ include file="/WEB-INF/inc/head.jspf" %>
+<%!
+    private String q(String v) {
+        try {
+            return java.net.URLEncoder.encode(v == null ? "" : v, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+%>
 <%
     List<Map<String, String>> rows = (List<Map<String, String>>) request.getAttribute("rows");
     if (rows == null) rows = new ArrayList<Map<String, String>>();
@@ -13,7 +22,13 @@
         <h2>用户管理</h2>
         <div class="sub">共 <%= rows.size() %> 个账号；停用后无法登录，管理员账号不可删除。</div>
     </div>
-    <a class="btn btn-primary" href="<%= ctx %>/user?action=addForm">+ 新增用户</a>
+    <div class="flex">
+        <a class="btn" href="<%= ctx %>/user?action=export&keyword=<%= q(fKeyword) %>">导出 Excel</a>
+        <a class="btn" href="<%= ctx %>/user?action=print&keyword=<%= q(fKeyword) %>" target="_blank">打印清单</a>
+        <a class="btn" href="<%= ctx %>/user?action=stat">统计</a>
+        <a class="btn" href="<%= ctx %>/user?action=importForm">导入</a>
+        <a class="btn btn-primary" href="<%= ctx %>/user?action=addForm">+ 新增用户</a>
+    </div>
 </div>
 
 <div class="card">

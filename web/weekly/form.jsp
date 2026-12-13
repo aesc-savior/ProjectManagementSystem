@@ -16,6 +16,8 @@
     String vPlan = edit ? row.get("plan_text") : "";
     String vIssue = edit ? row.get("issue_text") : "";
     String vHours = edit ? row.get("hours") : "0";
+    String vProgress = edit && row.get("progress") != null ? row.get("progress") : "";
+    vProgress = vProgress.replaceAll("\\.00$", "");
     String status = edit ? row.get("status") : "DRAFT";
     String attachName = edit ? row.get("attach_name") : "";
     boolean locked = "SUBMITTED".equals(status) || "REVIEWED".equals(status);
@@ -65,6 +67,11 @@
                 <label>本人工时（小时）</label>
                 <input type="number" step="0.5" min="0" name="hours" value="<%= h(vHours) %>" <%= locked ? "readonly" : "" %>>
                 <span class="hint">保存后列表按当前筛选条件自动汇总工时合计</span>
+            </div>
+            <div class="field">
+                <label>本周累计完成度（%）*</label>
+                <input type="number" step="0.5" min="0" max="100" name="progress" value="<%= h(vProgress) %>" <%= locked ? "readonly" : "" %>>
+                <span class="hint">由组长按项目实际进度填报累计值（非本周增量）；系统取最新一周的填报值生成项目完成度</span>
             </div>
             <div class="field">
                 <label>附件<%= edit && !attachName.isEmpty() ? "（已上传）" : "" %></label>
