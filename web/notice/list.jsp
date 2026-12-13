@@ -60,6 +60,7 @@
     <div class="flex">
         <a class="btn" href="<%= ctx %>/notice?action=export<%= qs %>">导出 Excel</a>
         <% if (isPm) { %>
+        <a class="btn" href="<%= ctx %>/notice?action=stat">统计</a>
         <a class="btn btn-primary" href="<%= ctx %>/notice?action=addForm">+ 发布公告</a>
         <% } %>
     </div>
@@ -181,6 +182,7 @@
                 <a class="btn btn-sm" href="<%= ctx %>/notice?action=print&id=<%= r.get("id") %>"
                    target="_blank">打印</a>
                 <% if (rowEditable) { %>
+                <a class="btn btn-sm" href="<%= ctx %>/notice?action=unsigned&id=<%= r.get("id") %>">名单</a>
                 <a class="btn btn-sm" href="<%= ctx %>/notice?action=editForm&id=<%= r.get("id") %>">编辑</a>
                 <form method="post" action="<%= ctx %>/notice?action=delete&id=<%= r.get("id") %>"
                       style="display:inline" onsubmit="return confirm('删除后前台不再展示，管理员仍可查。确认删除？')">

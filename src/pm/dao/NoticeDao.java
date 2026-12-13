@@ -10,7 +10,7 @@ public class NoticeDao {
     private static final String BASE_SELECT =
             "select n.id, n.title, n.content, n.notice_type, n.meeting_id,"
                     + " n.scope, n.project_id, n.expire_time, n.publisher_id, n.publisher,"
-                    + " n.create_time, n.del_flag,"
+                    + " n.create_time, n.del_flag, n.attach_name, n.attach_path,"
                     + " (select count(*) from pm_notice_read r where r.notice_id=n.id) as read_count,"
                     + " (select count(*) from pm_notice_read r where r.notice_id=n.id"
                     + "   and r.user_id=%UID%) as signed,"
@@ -229,6 +229,129 @@ public class NoticeDao {
             Db.update("insert into pm_notice_read(notice_id,user_id,read_time,device) values("
                     + noticeId + "," + userId + ",'" + Db.now() + "','PC')");
         }
+    }
+
+    // ---------------- 首页 / 附件 / 名单 / 阅读 / 统计（PM-049/053/055） ----------------
+
+    // 首页展示用：只取未过期、当前用户可见的公告
+    public static List<Map<String, String>> latest(String uid, boolean all, int limit) {
+        int n = Math.max(1, Math.min(limit, 20));
+        return Db.query(BASE_SELECT.replace("%UID%", uidSql(uid))
+                + " where n.del_flag=0 and (n.expire_time is null or n.expire_time >= now())"
+                + (all ? "" : " and " + visibleTo(uid))
+                + " order by n.id desc limit " + n);
+    }
+
+    public static void setAttachment(String noticeId, String name, String path) {
+        if (!Db.isId(noticeId)) {
+            return;
+        }
+        Db.update("update pm_notice set attach_name='" + Db.esc(name) + "', attach_path='"
+                + Db.esc(path) + "' where id=" + noticeId);
+    }
+
+    public static void clearAttachment(String noticeId) {
+        if (Db.isId(noticeId)) {
+            Db.update("update pm_notice set attach_name=null, attach_path=null where id=" + noticeId);
+        }
+    }
+
+    // 范围接收人：全员=所有正常用户；项目=负责人+项目成员；指定人员=pm_notice_user
+    public static List<Map<String, String>> scopeRecipients(String noticeId) {
+        Map<String, String> n = getAny(noticeId);
+        if (n == null) {
+            return new ArrayList<Map<String, String>>();
+        }
+        String base = "select u.id, u.user_name, u.dept_name from pm_user u"
+                + " where u.del_flag=0 and u.status='NORMAL'";
+        String scope = n.get("scope");
+        if ("PROJECT".equals(scope)) {
+            String pid = Db.isId(n.get("project_id")) ? n.get("project_id") : "0";
+            return Db.query(base + " and (u.id=(select owner_id from pm_project where id=" + pid + ")"
+                    + " or u.id in (select user_id from pm_project_member where project_id=" + pid + "))"
+                    + " order by u.id");
+        }
+        if ("USERS".equals(scope)) {
+            return Db.query(base + " and u.id in (select user_id from pm_notice_user"
+                    + " where notice_id=" + noticeId + ") order by u.id");
+        }
+        return Db.query(base + " order by u.id");
+    }
+
+    // 已签收明细：人、时间、设备
+    public static List<Map<String, String>> signedRows(String noticeId) {
+        if (!Db.isId(noticeId)) {
+            return new ArrayList<Map<String, String>>();
+        }
+        return Db.query("select r.user_id, r.read_time, r.device,"
+                + " ifnull(u.user_name,'') as user_name, ifnull(u.dept_name,'') as dept_name"
+                + " from pm_notice_read r left join pm_user u on u.id=r.user_id"
+                + " where r.notice_id=" + noticeId + " order by r.read_time desc, r.id desc");
+    }
+
+    // 未签收名单 = 范围内接收人 - 已签收
+    public static List<Map<String, String>> unsigned(String noticeId) {
+        List<Map<String, String>> all = scopeRecipients(noticeId);
+        List<Map<String, String>> signed = signedRows(noticeId);
+        List<String> signedIds = new ArrayList<String>();
+        for (Map<String, String> r : signed) {
+            signedIds.add(r.get("user_id"));
+        }
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (Map<String, String> u : all) {
+            if (!signedIds.contains(u.get("id"))) {
+                out.add(u);
+            }
+        }
+        return out;
+    }
+
+    // 详情页打开即记一次阅读（同一人同一公告只记一次）
+    public static void markView(String noticeId, String uid) {
+        if (!Db.isId(noticeId) || !Db.isId(uid)) {
+            return;
+        }
+        Db.update("insert ignore into pm_notice_view(notice_id,user_id,view_time) values("
+                + noticeId + "," + uid + ",'" + Db.now() + "')");
+    }
+
+    public static long viewCount(String noticeId) {
+        if (!Db.isId(noticeId)) {
+            return 0L;
+        }
+        return Db.queryLong("select count(*) from pm_notice_view where notice_id=" + noticeId);
+    }
+
+    // 阅读率/签收率统计：接收人数按范围现算，避免历史数据不一致
+    public static List<Map<String, String>> stat(String projectId, String from, String to) {
+        StringBuilder sql = new StringBuilder();
+        sql.append("select n.id, n.title, n.scope, n.project_id, n.create_time,"
+                + " ifnull(p.name,'') as project_name,"
+                + " case n.scope"
+                + "   when 'PROJECT' then (select count(*) from pm_user u"
+                + "     where u.del_flag=0 and u.status='NORMAL'"
+                + "     and (u.id=(select owner_id from pm_project where id=n.project_id)"
+                + "     or u.id in (select user_id from pm_project_member where project_id=n.project_id)))"
+                + "   when 'USERS' then (select count(*) from pm_notice_user nu where nu.notice_id=n.id)"
+                + "   else (select count(*) from pm_user u where u.del_flag=0 and u.status='NORMAL')"
+                + " end as recipients,"
+                + " (select count(*) from pm_notice_read r where r.notice_id=n.id) as signed,"
+                + " (select count(*) from pm_notice_view v where v.notice_id=n.id) as viewed"
+                + " from pm_notice n left join pm_project p on p.id=n.project_id"
+                + " where n.del_flag=0");
+        if (Db.isId(projectId)) {
+            sql.append(" and n.project_id=").append(projectId);
+        }
+        String f = date(from);
+        String t = date(to);
+        if (!f.isEmpty()) {
+            sql.append(" and n.create_time >= '").append(f).append(" 00:00:00'");
+        }
+        if (!t.isEmpty()) {
+            sql.append(" and n.create_time <= '").append(t).append(" 23:59:59'");
+        }
+        sql.append(" order by n.id desc limit 200");
+        return Db.query(sql.toString());
     }
 
     // ---------------- 文案 ----------------

@@ -4,15 +4,23 @@ import pm.dao.Db;
 import pm.dao.LogDao;
 import pm.dao.MeetingDao;
 import pm.dao.NoticeDao;
+import pm.dao.NoticePushDao;
 import pm.dao.ProjectDao;
+import pm.dao.RemindDao;
 import pm.dao.UserDao;
+import pm.util.UploadUtil;
 import pm.util.XlsxUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Part;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,8 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-// 公告：GET /notice?action=list|view|addForm|editForm|print|export
-//      POST /notice?action=save|update|delete
+// 公告：GET /notice?action=list|view|addForm|editForm|print|export|unsigned|unsignedExport|attach|stat
+//      POST /notice?action=save|update|delete|sign|remind|push
 public class NoticeServlet extends HttpServlet {
 
     private static final int PAGE_SIZE = 10;
@@ -46,6 +54,14 @@ public class NoticeServlet extends HttpServlet {
                 print(req, resp);
             } else if ("export".equals(action)) {
                 export(req, resp);
+            } else if ("unsigned".equals(action)) {
+                unsigned(req, resp);
+            } else if ("unsignedExport".equals(action)) {
+                unsignedExport(req, resp);
+            } else if ("attach".equals(action)) {
+                attach(req, resp);
+            } else if ("stat".equals(action)) {
+                stat(req, resp);
             } else {
                 list(req, resp);
             }
@@ -66,6 +82,12 @@ public class NoticeServlet extends HttpServlet {
                 update(req, resp);
             } else if ("delete".equals(action)) {
                 delete(req, resp);
+            } else if ("sign".equals(action)) {
+                sign(req, resp);
+            } else if ("remind".equals(action)) {
+                remind(req, resp);
+            } else if ("push".equals(action)) {
+                push(req, resp);
             } else {
                 redirect(req, resp, "/notice?action=list", "不支持的操作");
             }
@@ -145,6 +167,15 @@ public class NoticeServlet extends HttpServlet {
         req.setAttribute("row", row);
         req.setAttribute("deleted", deleted);
         req.setAttribute("canEdit", !deleted && canEdit(req, row));
+        if (!deleted) {
+            // PM-055：打开详情记一次阅读（同一人只记一次）
+            NoticeDao.markView(row.get("id"), Web.uid(req));
+            // PM-053：未签收人数（管理/发布者看名单入口时用）
+            req.setAttribute("unsignedCount", NoticeDao.unsigned(row.get("id")).size());
+            // PM-054：推送结果摘要
+            req.setAttribute("push", NoticePushDao.summary(row.get("id")));
+            req.setAttribute("viewCount", NoticeDao.viewCount(row.get("id")));
+        }
         req.getRequestDispatcher("/notice/view.jsp").forward(req, resp);
     }
 
@@ -264,8 +295,16 @@ public class NoticeServlet extends HttpServlet {
             return;
         }
 
+        // PM-049：附件
+        saveAttachment(req, String.valueOf(noticeId));
+        // PM-049：发布后范围内成员收到站内消息
+        int reminded = notifyRecipients(String.valueOf(noticeId), f.title, false);
+        // PM-054：向范围内已绑定小程序的成员推送订阅消息
+        Map<String, String> pushed = pushNotice(String.valueOf(noticeId), false);
+
         LogDao.write(Web.uid(req), Web.uname(req), "ADD", "notice:" + noticeId,
-                "发布公告：" + f.title, Web.ip(req));
+                "发布公告：" + f.title + "（提醒 " + reminded + " 人，推送成功 " + pushed.get("sent") + " 人）",
+                Web.ip(req));
         redirect(req, resp, "/notice?action=list", "公告已发布");
     }
 
@@ -300,6 +339,12 @@ public class NoticeServlet extends HttpServlet {
             // 从“指定成员”改成全员/项目时，清掉旧的接收人记录
             NoticeDao.saveRecipients(id, null);
         }
+        // PM-049：替换/删除附件（不选新文件则保留原附件）
+        if ("1".equals(Web.p(req, "removeAttach"))) {
+            NoticeDao.clearAttachment(id);
+        } else {
+            saveAttachment(req, id);
+        }
         LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "notice:" + id,
                 "编辑公告：" + f.title, Web.ip(req));
         redirect(req, resp, "/notice?action=view&id=" + id, "公告已更新");
@@ -320,6 +365,213 @@ public class NoticeServlet extends HttpServlet {
         LogDao.write(Web.uid(req), Web.uname(req), "DELETE", "notice:" + id,
                 "删除公告：" + row.get("title"), Web.ip(req));
         redirect(req, resp, "/notice?action=list", "公告已删除");
+    }
+
+    // ---------------- 签收（PM-053） ----------------
+
+    private void sign(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> row = NoticeDao.get(id, Web.uid(req));
+        if (row == null) {
+            redirect(req, resp, "/notice?action=list", "公告不存在");
+            return;
+        }
+        if (!canView(req, row)) {
+            redirect(req, resp, "/notice?action=list", "没有权限签收该公告");
+            return;
+        }
+        NoticeDao.sign(id, Web.uid(req));
+        NoticeDao.markView(id, Web.uid(req));
+        LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "notice:" + id,
+                "签收公告：" + row.get("title"), Web.ip(req));
+        redirect(req, resp, "/notice?action=view&id=" + id, "已签收");
+    }
+
+    // ---------------- 未签收名单（PM-053） ----------------
+
+    private void unsigned(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> row = NoticeDao.getAny(id);
+        if (row == null || "1".equals(row.get("del_flag"))) {
+            redirect(req, resp, "/notice?action=list", "公告不存在");
+            return;
+        }
+        if (!canEdit(req, row)) {
+            redirect(req, resp, "/notice?action=view&id=" + id, "没有权限查看未签收名单");
+            return;
+        }
+        req.setAttribute("row", row);
+        req.setAttribute("signedRows", NoticeDao.signedRows(id));
+        req.setAttribute("unsignedRows", NoticeDao.unsigned(id));
+        req.setAttribute("recipientCount", NoticeDao.scopeRecipients(id).size());
+        req.getRequestDispatcher("/notice/unsigned.jsp").forward(req, resp);
+    }
+
+    private void unsignedExport(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> row = NoticeDao.getAny(id);
+        if (row == null || "1".equals(row.get("del_flag"))) {
+            redirect(req, resp, "/notice?action=list", "公告不存在");
+            return;
+        }
+        if (!canEdit(req, row)) {
+            redirect(req, resp, "/notice?action=view&id=" + id, "没有权限导出未签收名单");
+            return;
+        }
+        List<Map<String, String>> rows = NoticeDao.unsigned(id);
+        List<String> headers = Arrays.asList("序号", "姓名", "部门");
+        List<List<String>> data = new ArrayList<List<String>>();
+        int i = 1;
+        for (Map<String, String> u : rows) {
+            data.add(Arrays.asList(String.valueOf(i++), u.get("user_name"), u.get("dept_name")));
+        }
+        XlsxUtil.download(resp, "未签收名单-" + id + "-" + Db.today() + ".xlsx",
+                "未签收名单", headers, data);
+        LogDao.write(Web.uid(req), Web.uname(req), "EXPORT", "notice:" + id,
+                "导出未签收名单 " + rows.size() + " 人", Web.ip(req));
+    }
+
+    // 再次提醒未签收的人（PM-053）
+    private void remind(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> row = NoticeDao.getAny(id);
+        if (row == null || "1".equals(row.get("del_flag"))) {
+            redirect(req, resp, "/notice?action=list", "公告不存在");
+            return;
+        }
+        if (!canEdit(req, row)) {
+            redirect(req, resp, "/notice?action=view&id=" + id, "没有权限提醒");
+            return;
+        }
+        int n = notifyRecipients(id, row.get("title"), true);
+        LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "notice:" + id,
+                "提醒未签收 " + n + " 人", Web.ip(req));
+        redirect(req, resp, "/notice?action=unsigned&id=" + id, "已向 " + n + " 人发送提醒");
+    }
+
+    // 推送失败重试（PM-054）
+    private void push(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        String id = Web.p(req, "id");
+        Map<String, String> row = NoticeDao.getAny(id);
+        if (row == null || "1".equals(row.get("del_flag"))) {
+            redirect(req, resp, "/notice?action=list", "公告不存在");
+            return;
+        }
+        if (!canEdit(req, row)) {
+            redirect(req, resp, "/notice?action=view&id=" + id, "没有权限推送");
+            return;
+        }
+        Map<String, String> result = pushNotice(id, true);
+        LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "notice:" + id,
+                "重试推送：成功 " + result.get("sent") + "，失败 " + result.get("failed"), Web.ip(req));
+        redirect(req, resp, "/notice?action=view&id=" + id,
+                "重试完成：成功 " + result.get("sent") + " 人，仍失败 " + result.get("failed") + " 人");
+    }
+
+    // ---------------- 附件下载（PM-049） ----------------
+
+    private void attach(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        Map<String, String> row = NoticeDao.get(Web.p(req, "id"), Web.uid(req));
+        if (row == null) {
+            resp.sendError(404, "公告不存在");
+            return;
+        }
+        if (!canView(req, row)) {
+            resp.sendError(403, "没有权限");
+            return;
+        }
+        String path = row.get("attach_path");
+        if (path == null || path.isEmpty()) {
+            resp.sendError(404, "附件不存在");
+            return;
+        }
+        File file = UploadUtil.resolve(path);
+        if (file == null || !file.exists()) {
+            resp.sendError(404, "附件不存在");
+            return;
+        }
+        String name = row.get("attach_name");
+        if (name == null || name.trim().isEmpty()) {
+            name = file.getName();
+        }
+        resp.setContentType("application/octet-stream");
+        resp.setHeader("Content-Disposition", "attachment; filename=\"file\"; filename*=UTF-8''"
+                + URLEncoder.encode(name, "UTF-8").replace("+", "%20"));
+        try (InputStream in = new FileInputStream(file);
+             OutputStream out = resp.getOutputStream()) {
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+        }
+        LogDao.write(Web.uid(req), Web.uname(req), "DOWNLOAD", "notice:" + row.get("id"),
+                "下载公告附件：" + name, Web.ip(req));
+    }
+
+    // ---------------- 阅读/签收统计（PM-055） ----------------
+
+    private void stat(HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        if (!Web.isPm(req)) {
+            redirect(req, resp, "/notice?action=list", "只有项目经理可以查看公告统计");
+            return;
+        }
+        String projectId = Web.p(req, "projectId");
+        String from = Web.p(req, "from");
+        String to = Web.p(req, "to");
+        String uid = Web.uid(req);
+        req.setAttribute("rows", NoticeDao.stat(projectId, from, to));
+        req.setAttribute("projects", ProjectDao.forSelect(uid, Web.isAdmin(req)));
+        req.setAttribute("fProjectId", projectId);
+        req.setAttribute("fFrom", from);
+        req.setAttribute("fTo", to);
+        req.getRequestDispatcher("/notice/stat.jsp").forward(req, resp);
+    }
+
+    // ---------------- 公告附件 / 消息 / 推送辅助 ----------------
+
+    private void saveAttachment(HttpServletRequest req, String noticeId) throws Exception {
+        Part part = part(req, "attach");
+        if (part == null || part.getSize() == 0) {
+            return;
+        }
+        String[] saved = UploadUtil.save(part, "notice");
+        if (saved == null) {
+            return;
+        }
+        NoticeDao.setAttachment(noticeId, saved[0], saved[1]);
+        LogDao.write(Web.uid(req), Web.uname(req), "UPLOAD", "notice:" + noticeId,
+                "上传公告附件：" + saved[0], Web.ip(req));
+    }
+
+    private Part part(HttpServletRequest req, String name) {
+        try {
+            return req.getPart(name);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // 写站内提醒：onlyUnsigned=true 只提醒未签收的人
+    private int notifyRecipients(String noticeId, String title, boolean onlyUnsigned) {
+        List<Map<String, String>> targets = onlyUnsigned
+                ? NoticeDao.unsigned(noticeId) : NoticeDao.scopeRecipients(noticeId);
+        String url = "/notice?action=view&id=" + noticeId;
+        int n = 0;
+        for (Map<String, String> u : targets) {
+            long id = RemindDao.add(u.get("id"), u.get("user_name"), "NOTICE",
+                    onlyUnsigned ? "公告未签收提醒：" + title : "新公告：" + title,
+                    onlyUnsigned ? "你有一条公告尚未签收，请及时处理。" : "有一条新公告，请查看并签收。",
+                    url, false);
+            if (id > 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private Map<String, String> pushNotice(String noticeId, boolean onlyFailed) {
+        return NoticePushDao.push(noticeId, NoticeDao.scopeRecipients(noticeId), onlyFailed);
     }
 
     // ---------------- 权限 ----------------

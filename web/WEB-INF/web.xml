@@ -111,10 +111,15 @@
         <url-pattern>/doc</url-pattern>
     </servlet-mapping>
 
-    <!-- 公告 -->
+    <!-- 公告（含附件上传，multipart 配置） -->
     <servlet>
         <servlet-name>notice</servlet-name>
         <servlet-class>pm.web.NoticeServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>10485760</max-file-size>
+            <max-request-size>11534336</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
     </servlet>
     <servlet-mapping>
         <servlet-name>notice</servlet-name>

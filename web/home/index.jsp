@@ -15,6 +15,8 @@
             + Db.esc(uid) + " and status='UNPAID'");
     long todoOpen = TodoDao.countOpen(uid);
     List<Map<String, String>> recent = ProjectDao.list("", "", "", "", "new", 1, 6, uid, all);
+    // PM-049：首页只展示未过期的公告，过期后自然从首页消失
+    List<Map<String, String>> notices = NoticeDao.latest(uid, all, 5);
     List<Map<String, String>> overdue = Db.query(
             "select t.id,t.title,t.due_date,t.progress,p.name as project_name from pm_task t"
                     + " join pm_project p on p.id=t.project_id"
@@ -79,6 +81,31 @@
             <div class="bar-num"><%= c %></div>
         </div>
         <% } %>
+    <% } %>
+</div>
+
+<div class="card">
+    <h3>最新公告</h3>
+    <% if (notices.isEmpty()) { %>
+    <div class="empty">暂无有效公告。</div>
+    <% } else { %>
+    <table class="grid">
+        <thead><tr><th>标题</th><th>类型</th><th>发布人</th><th>发布时间</th><th>签收</th></tr></thead>
+        <tbody>
+        <% for (Map<String, String> n : notices) {
+            boolean signed = !"0".equals(n.get("signed"));
+        %>
+        <tr>
+            <td><a href="<%= ctx %>/notice?action=view&id=<%= n.get("id") %>"><%= h(n.get("title")) %></a></td>
+            <td><%= h(NoticeDao.typeText(n.get("notice_type"))) %></td>
+            <td><%= h(n.get("publisher")) %></td>
+            <td class="nowrap"><%= h(n.get("create_time")) %></td>
+            <td><%= signed ? "已签收" : "待签收" %></td>
+        </tr>
+        <% } %>
+        </tbody>
+    </table>
+    <div class="hint mt"><a href="<%= ctx %>/notice?action=list">查看全部公告 →</a></div>
     <% } %>
 </div>
 

@@ -48,7 +48,8 @@
 <% } %>
 
 <div class="card">
-    <form method="post" action="<%= ctx %>/notice?action=<%= edit ? "update" : "save" %>">
+    <form method="post" action="<%= ctx %>/notice?action=<%= edit ? "update" : "save" %>"
+          enctype="multipart/form-data">
         <% if (edit) { %>
         <input type="hidden" name="id" value="<%= row.get("id") %>">
         <% } %>
@@ -114,6 +115,19 @@
             <div class="field">
                 <label>有效期至</label>
                 <input type="datetime-local" name="expireTime" value="<%= h(fExpire) %>">
+            </div>
+            <div class="field">
+                <label>附件（≤10MB，可选）</label>
+                <input type="file" name="attach">
+                <% if (edit && row.get("attach_name") != null && !row.get("attach_name").isEmpty()) { %>
+                <div class="hint" style="margin-top:6px">
+                    当前附件：
+                    <a href="<%= ctx %>/notice?action=attach&id=<%= row.get("id") %>"><%= h(row.get("attach_name")) %></a>
+                    <label style="margin-left:10px">
+                        <input type="checkbox" name="removeAttach" value="1"> 删除附件
+                    </label>
+                </div>
+                <% } %>
             </div>
             <div class="field full">
                 <label>正文 *</label>
