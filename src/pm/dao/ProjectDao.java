@@ -1,6 +1,7 @@
 package pm.dao;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -144,7 +145,46 @@ public class ProjectDao {
         return "待启动";
     }
 
-    // 状态流转白名单：默认拒绝，只放行明确列出的路径
+    public static String typeText(String v) {
+        if ("BUILD".equals(v)) return "建设";
+        if ("SERVICE".equals(v)) return "服务";
+        if ("OTHER".equals(v)) return "其他";
+        return "研发";
+    }
+
+    public static String priorityText(String v) {
+        if ("HIGH".equals(v)) return "高";
+        if ("LOW".equals(v)) return "低";
+        return "中";
+    }
+
+    // PM-012 详情页首条/上一条/下一条/末条
+    public static Map<String, String> neighbors(String id, String uid, boolean all) {
+        Map<String, String> nav = new HashMap<String, String>();
+        nav.put("firstId", "");
+        nav.put("lastId", "");
+        nav.put("prevId", "");
+        nav.put("nextId", "");
+        if (!Db.isId(id)) {
+            return nav;
+        }
+        String where = " where p.del_flag=0" + scope(uid, all);
+        Map<String, String> range = Db.queryOne(
+                "select min(p.id) as first_id, max(p.id) as last_id from pm_project p" + where);
+        if (range != null) {
+            nav.put("firstId", range.get("first_id"));
+            nav.put("lastId", range.get("last_id"));
+        }
+        Map<String, String> prev = Db.queryOne("select p.id from pm_project p" + where
+                + " and p.id < " + id + " order by p.id desc limit 1");
+        Map<String, String> next = Db.queryOne("select p.id from pm_project p" + where
+                + " and p.id > " + id + " order by p.id asc limit 1");
+        nav.put("prevId", prev == null ? "" : prev.get("id"));
+        nav.put("nextId", next == null ? "" : next.get("id"));
+        return nav;
+    }
+
+    // 状态流转白名单
     public static boolean canTransit(String from, String to) {
         if (from == null || from.isEmpty() || from.equals(to)) {
             return true;

@@ -1,13 +1,4 @@
--- =====================================================================
--- 模块一 P0 补丁：PM-003 / PM-004 / PM-005
--- 可重复执行（字段做存在性判断，表用 IF NOT EXISTS）
--- 说明：PM-003 的"换负责人通知"复用已有 pm_remind 站内提醒，
---       因此本补丁不新建消息表，只加订单状态相关字段与变更记录表。
--- 执行：
---   Get-Content -Raw -Encoding UTF8 sql\upgrade_module1_p0.sql |
---     & "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" --user=root `
---       --password=你的口令 --host=127.0.0.1 --port=3366 --default-character-set=utf8mb4 pm
--- =====================================================================
+
 
 USE pm;
 
