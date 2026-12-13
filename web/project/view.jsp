@@ -9,6 +9,12 @@
     List<Map<String, String>> tasks = (List<Map<String, String>>) request.getAttribute("tasks");
     List<Map<String, String>> users = (List<Map<String, String>>) request.getAttribute("users");
     List<Map<String, String>> statusLogs = (List<Map<String, String>>) request.getAttribute("statusLogs");
+    Map<String, String> nav = (Map<String, String>) request.getAttribute("nav");
+    if (nav == null) nav = new HashMap<String, String>();
+    String navFirst = nav.get("firstId") == null ? "" : nav.get("firstId");
+    String navPrev = nav.get("prevId") == null ? "" : nav.get("prevId");
+    String navNext = nav.get("nextId") == null ? "" : nav.get("nextId");
+    String navLast = nav.get("lastId") == null ? "" : nav.get("lastId");
     if (members == null) members = new ArrayList<Map<String, String>>();
     if (tasks == null) tasks = new ArrayList<Map<String, String>>();
     if (users == null) users = new ArrayList<Map<String, String>>();
@@ -58,6 +64,25 @@
             <button class="btn btn-danger" type="submit">删除</button>
         </form>
         <% } %>
+    </div>
+</div>
+
+<div class="card" style="padding:10px 14px">
+    <div class="flex">
+        <span class="muted">项目导航</span>
+        <% if (!navFirst.isEmpty()) { %>
+        <a class="btn btn-sm" href="<%= ctx %>/project?action=view&id=<%= navFirst %>">首条</a>
+        <% } else { %><span class="hint">首条</span><% } %>
+        <% if (!navPrev.isEmpty()) { %>
+        <a class="btn btn-sm" href="<%= ctx %>/project?action=view&id=<%= navPrev %>">上一条</a>
+        <% } else { %><span class="hint">上一条</span><% } %>
+        <span class="hint">当前：<%= h(row.get("project_no")) %></span>
+        <% if (!navNext.isEmpty()) { %>
+        <a class="btn btn-sm" href="<%= ctx %>/project?action=view&id=<%= navNext %>">下一条</a>
+        <% } else { %><span class="hint">下一条</span><% } %>
+        <% if (!navLast.isEmpty()) { %>
+        <a class="btn btn-sm" href="<%= ctx %>/project?action=view&id=<%= navLast %>">末条</a>
+        <% } else { %><span class="hint">末条</span><% } %>
     </div>
 </div>
 

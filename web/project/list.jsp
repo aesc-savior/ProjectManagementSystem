@@ -42,6 +42,8 @@
     <% if (recycleMode) { %>
     <a class="btn" href="<%= ctx %>/project?action=list">返回项目列表</a>
     <% } else { %>
+    <a class="btn" href="<%= ctx %>/project?action=stage">生命周期看板</a>
+    <a class="btn" href="<%= ctx %>/project?action=export<%= qs %>">导出 Excel</a>
     <a class="btn" href="<%= ctx %>/project?action=list&recycle=1">回收站<%= deletedCount > 0 ? "（" + deletedCount + "）" : "" %></a>
     <% } %>
 </div>
