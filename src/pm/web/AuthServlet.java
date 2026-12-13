@@ -22,6 +22,13 @@ public class AuthServlet extends HttpServlet {
         if ("logout".equals(action)) {
             HttpSession s = req.getSession(false);
             if (s != null) {
+                Object uid = s.getAttribute("uid");
+                Object uname = s.getAttribute("uname");
+                if (uid != null) {
+                    // PM-102：退出也留痕
+                    LogDao.write(String.valueOf(uid), String.valueOf(uname), "LOGOUT",
+                            "user:" + uid, "退出系统", Web.ip(req));
+                }
                 s.invalidate();
             }
             resp.sendRedirect(ctx + "/login.jsp?msg=" + Web.enc("已安全退出"));
@@ -45,6 +52,17 @@ public class AuthServlet extends HttpServlet {
         String password = Web.p(req, "password");
         Map<String, String> user = UserDao.login(loginId, password);
         if (user == null) {
+            // PM-102：登录失败留痕（账号、原因、IP、时间），不阻断跳转
+            String reason = UserDao.loginFailReason(loginId, password);
+            if (reason.isEmpty()) {
+                reason = "账号或密码错误";
+            }
+            String who = loginId == null || loginId.trim().isEmpty() ? "（空账号）" : loginId.trim();
+            if (who.length() > 64) {
+                who = who.substring(0, 64);
+            }
+            LogDao.write("0", who, "LOGIN_FAIL", "user:" + who, "登录失败：" + reason,
+                    Web.ip(req), "FAILED");
             resp.sendRedirect(ctx + "/login.jsp?error=1");
             return;
         }
