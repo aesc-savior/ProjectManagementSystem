@@ -11,7 +11,8 @@ public class TaskDao {
 
     private static final String BASE_SELECT =
             "select t.id,t.project_id,t.parent_id,t.title,t.description,t.assignee_id,"
-                    + " t.priority,t.status,t.progress,t.start_date,t.due_date,"
+                    + " t.priority,t.status,t.progress,t.progress_mode,t.pause_reason,"
+                    + " t.pause_time,t.resume_time,t.pause_status,t.start_date,t.due_date,"
                     + " t.estimate_hours,t.actual_hours,t.required_role,t.required_skill,"
                     + " t.create_time,t.update_time,t.creator,"
                     + " p.project_no,p.name as project_name,"
@@ -61,7 +62,14 @@ public class TaskDao {
         return Db.query(base + buildWhere(keyword, projectId, assigneeId, status, uid, all)
                 + orderBy(sort) + " limit " + offset + "," + size);
     }
-
+    // 导出用：条件与 list 完全一致，只是不分页
+    public static List<Map<String, String>> listAll(String keyword, String projectId,
+                                                    String assigneeId, String status,
+                                                    String sort, String uid, boolean all) {
+        String base = BASE_SELECT.replace("%UID%", Db.isId(uid) ? uid : "0");
+        return Db.query(base + buildWhere(keyword, projectId, assigneeId, status, uid, all)
+                + orderBy(sort));
+    }
     public static long count(String keyword, String projectId, String assigneeId, String status,
                              String uid, boolean all) {
         return Db.queryLong("select count(*) from pm_task t join pm_project p on p.id=t.project_id"
@@ -88,15 +96,6 @@ public class TaskDao {
         String desc = Db.esc(cut(p.get("description"), 2000));
         String assignee = Db.isId(p.get("assigneeId")) ? p.get("assigneeId") : "NULL";
         String priority = norm(p.get("priority"), "MID", "HIGH", "MID", "LOW");
-        String status = norm(p.get("status"), "TODO", "TODO", "DOING", "PAUSED", "DONE", "CANCELED");
-        int progress = Math.max(0, Math.min(100, parseInt(p.get("progress"), 0)));
-        if ("DONE".equals(status)) {
-            progress = 100;
-        } else if (progress == 100) {
-            status = "DONE";
-        } else if (progress > 0 && "TODO".equals(status)) {
-            status = "DOING";
-        }
 
         String start = Db.esc(p.get("startDate"));
         String due = Db.esc(p.get("dueDate"));
@@ -123,8 +122,6 @@ public class TaskDao {
             sql.append(", description='").append(desc).append("'");
             sql.append(", assignee_id=").append(assignee);
             sql.append(", priority='").append(priority).append("'");
-            sql.append(", status='").append(status).append("'");
-            sql.append(", progress=").append(progress);
             sql.append(", start_date=").append(dateOrNull(start));
             sql.append(", due_date=").append(dateOrNull(due));
             sql.append(", estimate_hours=").append(estimate);
@@ -143,50 +140,269 @@ public class TaskDao {
                 + "priority,status,progress,start_date,due_date,estimate_hours,actual_hours,"
                 + "required_role,required_skill,create_time,creator,del_flag) values("
                 + projectId + "," + parentId + ",'" + title + "','" + desc + "'," + assignee + ",'"
-                + priority + "','" + status + "'," + progress + "," + dateOrNull(start) + ","
+                + priority + "','TODO',0," + dateOrNull(start) + ","
                 + dateOrNull(due) + "," + estimate + "," + actual + "," + roleSql + "," + skillSql + ",'"
                 + Db.now() + "','" + Db.esc(p.get("creator")) + "',0)");
         rollup(parentId);
         return newId > 0 ? String.valueOf(newId) : "";
     }
 
-    public static void updateProgress(String id, int progress, String actualHours) {
-        if (!Db.isId(id)) {
-            return;
-        }
-        progress = Math.max(0, Math.min(100, progress));
-        String status = progress >= 100 ? "DONE" : (progress > 0 ? "DOING" : "TODO");
-        String actual = numberOrZero(actualHours);
-        Db.update("update pm_task set progress=" + progress + ",status='" + status
-                + "',actual_hours=" + actual + ",update_time='" + Db.now()
-                + "' where id=" + id);
-        Map<String, String> t = Db.queryOne("select parent_id from pm_task where id=" + id);
-        if (t != null) {
-            rollup(t.get("parent_id"));
-        }
+    public static String updateProgress(String id, int progress, String actualHours) {
+        return updateProgress(id, progress, actualHours, "", "", "");
     }
 
+    public static String updateProgress(String id, int progress, String actualHours,
+                                        String reason, String uid, String name) {
+        if (!Db.isId(id)) {
+            return "任务不存在";
+        }
+        Map<String, String> t = Db.queryOne("select status,progress,parent_id"
+                + " from pm_task where id=" + id + " and del_flag=0");
+        if (t == null) {
+            return "任务不存在";
+        }
+        String oldStatus = s(t.get("status"));
+        if ("CANCELED".equals(oldStatus)) {
+            return "已取消任务不能更新进度";
+        }
+        progress = Math.max(0, Math.min(100, progress));
+        String status;
+        if ("PAUSED".equals(oldStatus)) {
+            status = "PAUSED";
+        } else if (progress >= 100) {
+            status = "DONE";
+        } else if (progress == 0) {
+            status = "TODO";
+        } else {
+            status = "DOING";
+        }
+        String actual = numberOrZero(actualHours);
+        Db.update("update pm_task set progress=" + progress + ",progress_mode='MANUAL',"
+                + "status='" + status + "',actual_hours=" + actual + ","
+                + "update_time='" + Db.now() + "' where id=" + id);
+        if (!oldStatus.equals(status) || parseInt(t.get("progress"), 0) != progress) {
+            TaskStatusLogDao.add(id, "PROGRESS", oldStatus, status, progress,
+                    reason, uid, name);
+        }
+        rollup(t.get("parent_id"));
+        return "";
+    }
     // 父任务进度 = 子任务平均进度
     public static void rollup(String parentId) {
         if (!Db.isId(parentId) || "0".equals(parentId)) {
             return;
         }
-        Map<String, String> agg = Db.queryOne("select count(*) as n,ifnull(round(avg(progress)),0) as p,"
-                + " sum(case when status='DONE' then 1 else 0 end) as d from pm_task"
-                + " where parent_id=" + parentId + " and del_flag=0");
+        Map<String, String> parent = Db.queryOne("select status,parent_id"
+                + " from pm_task where id=" + parentId + " and del_flag=0");
+        if (parent == null) {
+            return;
+        }
+        String pst = s(parent.get("status"));
+        if ("CANCELED".equals(pst)) {
+            return;
+        }
+        Map<String, String> agg = Db.queryOne("select count(*) as n,"
+                + "ifnull(round(avg(progress)),0) as p,"
+                + " sum(case when status='DONE' then 1 else 0 end) as d"
+                + " from pm_task where parent_id=" + parentId + " and del_flag=0");
         if (agg == null || "0".equals(agg.get("n"))) {
             return;
         }
         int p = parseInt(agg.get("p"), 0);
+
+        // 暂停中的父任务只同步进度，不改状态
+        if ("PAUSED".equals(pst)) {
+            Db.update("update pm_task set progress=" + p
+                    + ",update_time='" + Db.now() + "' where id=" + parentId);
+            return;
+        }
+        // 父任务已经手工完成，不自动重开
+        if ("DONE".equals(pst)) {
+            return;
+        }
+
         String status = p >= 100 ? "DONE" : (p > 0 ? "DOING" : "TODO");
         Db.update("update pm_task set progress=" + p + ",status='" + status
                 + "',update_time='" + Db.now() + "' where id=" + parentId);
-        Map<String, String> t = Db.queryOne("select parent_id from pm_task where id=" + parentId);
-        if (t != null) {
-            rollup(t.get("parent_id"));
+        rollup(parent.get("parent_id"));
+    }
+    // 暂停：记录原因、暂停前状态和时间
+    public static String pause(String id, String reason, String uid, String name) {
+        if (!Db.isId(id)) {
+            return "任务不存在";
+        }
+        Map<String, String> t = Db.queryOne("select status,progress,parent_id"
+                + " from pm_task where id=" + id + " and del_flag=0");
+        if (t == null) {
+            return "任务不存在";
+        }
+        String st = s(t.get("status"));
+        if ("PAUSED".equals(st)) {
+            return "";
+        }
+        if ("DONE".equals(st) || "CANCELED".equals(st)) {
+            return "已完成或已取消任务不能暂停";
+        }
+        if (reason == null || reason.trim().isEmpty()) {
+            return "暂停原因必填";
+        }
+        Db.update("update pm_task set pause_status='" + st + "',"
+                + "pause_reason='" + Db.esc(cut(reason, 500)) + "',"
+                + "pause_time='" + Db.now() + "',status='PAUSED',"
+                + "update_time='" + Db.now() + "' where id=" + id);
+        TaskStatusLogDao.add(id, "PAUSE", st, "PAUSED",
+                parseInt(t.get("progress"), 0), reason, uid, name);
+        return "";
+    }
+
+    // 恢复：回到暂停前状态；截止日期默认按暂停天数顺延
+    public static String resume(String id, String newDue, String reason,
+                                String uid, String name) {
+        if (!Db.isId(id)) {
+            return "任务不存在";
+        }
+        Map<String, String> t = Db.queryOne("select status,pause_status,pause_time,"
+                + "due_date,parent_id,progress from pm_task"
+                + " where id=" + id + " and del_flag=0");
+        if (t == null) {
+            return "任务不存在";
+        }
+        if (!"PAUSED".equals(s(t.get("status")))) {
+            return "只有暂停中的任务才能恢复";
+        }
+        String back = s(t.get("pause_status"));
+        if (back.isEmpty() || "PAUSED".equals(back)) {
+            back = "DOING";
+        }
+        String due = newDue == null ? "" : newDue.trim();
+        if (!due.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            due = shiftDue(t.get("pause_time"), t.get("due_date"));
+        }
+        if (due.isEmpty()) {
+            due = s(t.get("due_date"));
+        }
+        Db.update("update pm_task set status='" + back + "',"
+                + "pause_status=NULL,pause_reason=NULL,"
+                + "resume_time='" + Db.now() + "',"
+                + "due_date=" + dateOrNull(due) + ","
+                + "update_time='" + Db.now() + "' where id=" + id);
+        TaskStatusLogDao.add(id, "RESUME", "PAUSED", back,
+                parseInt(t.get("progress"), 0), reason, uid, name);
+        rollup(t.get("parent_id"));
+        return "";
+    }
+
+    // 暂停天数 -> 建议的新截止日期
+    public static String proposedResumeDue(String id) {
+        if (!Db.isId(id)) {
+            return "";
+        }
+        Map<String, String> t = Db.queryOne("select pause_time,due_date"
+                + " from pm_task where id=" + id);
+        if (t == null) {
+            return "";
+        }
+        return shiftDue(t.get("pause_time"), t.get("due_date"));
+    }
+
+    private static String shiftDue(String pauseTime, String due) {
+        if (due == null || due.isEmpty()) {
+            return "";
+        }
+        long days = 1;
+        try {
+            java.time.LocalDateTime p = java.time.LocalDateTime.parse(
+                    s(pauseTime).replace(' ', 'T'));
+            long mins = java.time.Duration.between(p, java.time.LocalDateTime.now()).toMinutes();
+            days = Math.max(1, (mins + 1439) / 1440);
+        } catch (Exception e) {
+            days = 1;
+        }
+        try {
+            return java.time.LocalDate.parse(due).plusDays(days).toString();
+        } catch (Exception e) {
+            return due;
         }
     }
 
+    // 状态机入口：完成走进度 100，暂停走 pause，取消必须填原因
+    public static String changeStatus(String id, String to, String reason,
+                                      String uid, String name) {
+        if (!Db.isId(id)) {
+            return "任务不存在";
+        }
+        Map<String, String> t = Db.queryOne("select status,progress,parent_id"
+                + " from pm_task where id=" + id + " and del_flag=0");
+        if (t == null) {
+            return "任务不存在";
+        }
+        String from = s(t.get("status"));
+        to = s(to);
+        if (from.equals(to)) {
+            return "";
+        }
+        if (!canGo(from, to)) {
+            return "不能从 " + from + " 变到 " + to;
+        }
+        if ("PAUSED".equals(to)) {
+            return pause(id, reason, uid, name);
+        }
+        if ("PAUSED".equals(from)) {
+            if ("CANCELED".equals(to)) {
+                return cancelTask(id, to, reason, from, t, uid, name);
+            }
+            return resume(id, "", reason, uid, name);
+        }
+        if ("DONE".equals(to)) {
+            return updateProgress(id, 100, s(t.get("progress")), reason, uid, name);
+        }
+        if ("CANCELED".equals(to)) {
+            return cancelTask(id, to, reason, from, t, uid, name);
+        }
+        int p = parseInt(t.get("progress"), 0);
+        if ("TODO".equals(to)) {
+            p = 0;
+        } else if ("DOING".equals(to) && "DONE".equals(from)) {
+            p = Math.min(99, p);
+        }
+        Db.update("update pm_task set status='" + to + "',progress=" + p
+                + ",update_time='" + Db.now() + "' where id=" + id);
+        TaskStatusLogDao.add(id, "STATUS", from, to, p, reason, uid, name);
+        rollup(t.get("parent_id"));
+        return "";
+    }
+
+    private static String cancelTask(String id, String to, String reason, String from,
+                                     Map<String, String> t, String uid, String name) {
+        if (reason == null || reason.trim().isEmpty()) {
+            return "取消原因必填";
+        }
+        Db.update("update pm_task set status='CANCELED',update_time='"
+                + Db.now() + "' where id=" + id);
+        TaskStatusLogDao.add(id, "STATUS", from, to,
+                parseInt(t.get("progress"), 0), reason, uid, name);
+        return "";
+    }
+
+    private static boolean canGo(String from, String to) {
+        if (from.equals(to)) {
+            return true;
+        }
+        if ("TODO".equals(from)) {
+            return "DOING".equals(to) || "PAUSED".equals(to) || "CANCELED".equals(to);
+        }
+        if ("DOING".equals(from)) {
+            return "TODO".equals(to) || "PAUSED".equals(to)
+                    || "DONE".equals(to) || "CANCELED".equals(to);
+        }
+        if ("PAUSED".equals(from)) {
+            return "DOING".equals(to) || "TODO".equals(to) || "CANCELED".equals(to);
+        }
+        if ("DONE".equals(from)) {
+            return "DOING".equals(to);
+        }
+        return false;
+    }
     public static String delete(String id) {
         if (!Db.isId(id)) {
             return "任务编号不合法";
@@ -364,7 +580,9 @@ public class TaskDao {
     private static String numberOrZero(String s) {
         return s != null && s.matches("\\d{1,8}(\\.\\d{1,2})?") ? s : "0";
     }
-
+    private static String s(String v) {
+        return v == null ? "" : v;
+    }
     private static String cut(String s, int max) {
         if (s == null) {
             return "";

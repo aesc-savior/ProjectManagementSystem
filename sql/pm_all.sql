@@ -712,7 +712,7 @@ CREATE TABLE `pm_remind` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` bigint NOT NULL,
   `user_name` varchar(64) DEFAULT NULL,
-  `type` varchar(16) NOT NULL COMMENT 'WEEKLY/MEETING',
+  `type` varchar(16) NOT NULL DEFAULT 'WEEKLY' COMMENT 'WEEKLY/MEETING/TASK_DUE',
   `title` varchar(128) NOT NULL,
   `content` varchar(500) DEFAULT NULL,
   `target_url` varchar(255) DEFAULT NULL,
@@ -753,6 +753,11 @@ CREATE TABLE `pm_task` (
   `update_time` datetime DEFAULT NULL,
   `creator` varchar(64) DEFAULT NULL,
   `del_flag` tinyint NOT NULL DEFAULT '0',
+  `progress_mode` varchar(16) NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL/CHECKLIST',
+  `pause_reason` varchar(500) DEFAULT NULL COMMENT '暂停原因',
+  `pause_time` datetime DEFAULT NULL COMMENT '暂停时间',
+  `resume_time` datetime DEFAULT NULL COMMENT '恢复时间',
+  `pause_status` varchar(16) DEFAULT NULL COMMENT '暂停前状态',
   PRIMARY KEY (`id`),
   KEY `idx_project` (`project_id`),
   KEY `idx_parent` (`parent_id`),
@@ -763,9 +768,24 @@ CREATE TABLE `pm_task` (
 
 LOCK TABLES `pm_task` WRITE;
 /*!40000 ALTER TABLE `pm_task` DISABLE KEYS */;
-INSERT INTO `pm_task` VALUES (1,1,0,'需求调研','访谈业务方，输出需求清单',3,'HIGH','DONE',100,'2026-09-01','2026-09-15',40.0,42.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(2,1,0,'原型设计','低保真 + 高保真原型',3,'HIGH','DONE',100,'2026-09-16','2026-10-07',60.0,58.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(3,1,0,'前端开发','首页、产品页、案例页',3,'HIGH','DOING',60,'2026-10-08','2026-11-30',120.0,80.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(4,1,0,'后端接口','CMS 接口与表单服务',2,'MID','DOING',40,'2026-10-15','2026-12-05',100.0,45.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(5,1,3,'页面开发','首页与产品页',3,'HIGH','DOING',70,'2026-10-08','2026-11-20',60.0,45.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(6,1,3,'组件库','按钮、表单、卡片组件',3,'MID','DOING',50,'2026-10-08','2026-11-15',40.0,20.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(7,1,0,'联调测试','接口联调与回归',2,'MID','TODO',0,'2026-12-06','2026-12-20',50.0,0.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(8,2,0,'土建施工','机房地面与隔断',3,'HIGH','DOING',50,'2026-07-01','2026-10-31',300.0,160.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(9,2,0,'设备采购','UPS、机柜与空调',2,'MID','TODO',0,'2026-11-01','2026-11-25',40.0,0.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(10,1,0,'上线发布','生产环境发布与回滚预案',2,'HIGH','TODO',0,'2026-12-21','2026-12-31',30.0,0.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0);
+INSERT INTO `pm_task` (`id`, `project_id`, `parent_id`, `title`, `description`,
+                       `assignee_id`, `priority`, `status`, `progress`, `start_date`, `due_date`,
+                       `estimate_hours`, `actual_hours`, `required_role`, `required_skill`,
+                       `create_time`, `update_time`, `creator`, `del_flag`) VALUES (1,1,0,'需求调研','访谈业务方，输出需求清单',3,'HIGH','DONE',100,'2026-09-01','2026-09-15',40.0,42.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(2,1,0,'原型设计','低保真 + 高保真原型',3,'HIGH','DONE',100,'2026-09-16','2026-10-07',60.0,58.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(3,1,0,'前端开发','首页、产品页、案例页',3,'HIGH','DOING',60,'2026-10-08','2026-11-30',120.0,80.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(4,1,0,'后端接口','CMS 接口与表单服务',2,'MID','DOING',40,'2026-10-15','2026-12-05',100.0,45.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(5,1,3,'页面开发','首页与产品页',3,'HIGH','DOING',70,'2026-10-08','2026-11-20',60.0,45.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(6,1,3,'组件库','按钮、表单、卡片组件',3,'MID','DOING',50,'2026-10-08','2026-11-15',40.0,20.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(7,1,0,'联调测试','接口联调与回归',2,'MID','TODO',0,'2026-12-06','2026-12-20',50.0,0.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(8,2,0,'土建施工','机房地面与隔断',3,'HIGH','DOING',50,'2026-07-01','2026-10-31',300.0,160.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(9,2,0,'设备采购','UPS、机柜与空调',2,'MID','TODO',0,'2026-11-01','2026-11-25',40.0,0.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0),(10,1,0,'上线发布','生产环境发布与回滚预案',2,'HIGH','TODO',0,'2026-12-21','2026-12-31',30.0,0.0,NULL,NULL,'2026-12-13 14:22:41',NULL,'张项目经理',0);
 /*!40000 ALTER TABLE `pm_task` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `pm_task_check`;
+CREATE TABLE `pm_task_check` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `task_id` bigint NOT NULL,
+    `item` varchar(255) NOT NULL COMMENT '检查项内容',
+    `done_flag` tinyint NOT NULL DEFAULT '0' COMMENT '0未完成 1已完成',
+    `sort_no` int NOT NULL DEFAULT '0',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` datetime DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_task_check_task` (`task_id`,`sort_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='任务检查项';
 DROP TABLE IF EXISTS `pm_task_comment`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -833,6 +853,21 @@ LOCK TABLES `pm_task_dependency` WRITE;
 /*!40000 ALTER TABLE `pm_task_dependency` DISABLE KEYS */;
 /*!40000 ALTER TABLE `pm_task_dependency` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `pm_task_link`;
+CREATE TABLE `pm_task_link` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `task_id` bigint NOT NULL,
+    `link_type` varchar(16) NOT NULL COMMENT 'DOC/ATTACHMENT/RISK/ISSUE',
+    `ref_id` bigint NOT NULL DEFAULT '0' COMMENT '文档ID等，附件为0',
+    `title` varchar(255) NOT NULL,
+    `url` varchar(500) DEFAULT NULL COMMENT '附件相对路径或文档地址',
+    `remark` varchar(500) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `creator_id` bigint DEFAULT NULL,
+    `creator` varchar(64) DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_task_link_task` (`task_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='任务关联文档/附件/风险/问题';
 DROP TABLE IF EXISTS `pm_task_member`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -853,6 +888,21 @@ LOCK TABLES `pm_task_member` WRITE;
 /*!40000 ALTER TABLE `pm_task_member` DISABLE KEYS */;
 /*!40000 ALTER TABLE `pm_task_member` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `pm_task_status_log`;
+CREATE TABLE `pm_task_status_log` (
+        `id` bigint NOT NULL AUTO_INCREMENT,
+        `task_id` bigint NOT NULL,
+        `action` varchar(16) NOT NULL COMMENT 'STATUS/PAUSE/RESUME/PROGRESS/CHECK',
+        `from_status` varchar(16) DEFAULT NULL,
+        `to_status` varchar(16) DEFAULT NULL,
+        `progress` int DEFAULT NULL,
+        `reason` varchar(500) DEFAULT NULL,
+        `operator_id` bigint DEFAULT NULL,
+        `operator_name` varchar(64) DEFAULT NULL,
+        `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`),
+        KEY `idx_task_status_log_task` (`task_id`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='任务状态/进度变更日志';
 DROP TABLE IF EXISTS `pm_todo`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;

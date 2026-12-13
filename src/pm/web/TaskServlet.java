@@ -1,6 +1,12 @@
 package pm.web;
 
 import pm.dao.Db;
+import pm.util.XlsxUtil;
+import java.util.Arrays;
+import pm.dao.TaskCheckDao;
+import pm.dao.TaskLinkDao;
+import pm.dao.TaskStatusLogDao;
+import jakarta.servlet.http.Part;
 import pm.dao.LogDao;
 import pm.dao.ProjectDao;
 import pm.dao.TaskDao;
@@ -61,7 +67,39 @@ public class TaskServlet extends HttpServlet {
             req.getRequestDispatcher("/task/deps.jsp").forward(req, resp);
             return;
         }
+        if ("export".equals(action)) {
+            String keyword = Web.p(req, "keyword");
+            String projectId = Web.p(req, "projectId");
+            String assigneeId = Web.p(req, "assigneeId");
+            String status = Web.p(req, "status");
+            String sort = Web.p(req, "sort");
 
+            List<Map<String, String>> rows =
+                    TaskDao.listAll(keyword, projectId, assigneeId, status, sort, uid, all);
+
+            List<String> headers = Arrays.asList(
+                    "任务", "项目", "负责人", "参与人数", "优先级", "状态", "进度", "截止时间");
+            List<List<String>> data = new ArrayList<List<String>>();
+            for (Map<String, String> r : rows) {
+                List<String> line = new ArrayList<String>();
+                line.add(nvl(r.get("title")));
+                line.add(nvl(r.get("project_name")));
+                line.add(nvl(r.get("assignee")));
+                line.add(nvl(r.get("member_count")) + " 人");
+                line.add(taskPrioText(r.get("priority")));
+                line.add(taskStatusText(r.get("status")));
+                line.add(nvl(r.get("progress")) + "%");
+                line.add(nvl(r.get("due_date")));
+                data.add(line);
+            }
+
+            XlsxUtil.download(resp,
+                    "任务清单-" + Db.today().replace("-", "") + ".xlsx",
+                    "任务清单", headers, data);
+            LogDao.write(uid, Web.uname(req), "EXPORT", "task",
+                    "导出任务清单：" + data.size() + " 条", Web.ip(req));
+            return;
+        }
         if ("addForm".equals(action)) {
             String projectId = Web.p(req, "projectId");
             if (!canManage(req, projectId)) {
@@ -102,6 +140,14 @@ public class TaskServlet extends HttpServlet {
             req.setAttribute("canProgress", Boolean.valueOf(manage || isAssignee || TaskDao.isMember(id, uid)));
             req.setAttribute("comments", TaskCommentDao.list(id));
             req.setAttribute("mentionUsers", TaskCommentDao.candidates(id));
+            req.setAttribute("checks", TaskCheckDao.list(id));
+            int[] checkStats = TaskCheckDao.stats(id);
+            req.setAttribute("checkTotal", checkStats[0]);
+            req.setAttribute("checkDone", checkStats[1]);
+            req.setAttribute("links", TaskLinkDao.list(id));
+            req.setAttribute("statusLogs", TaskStatusLogDao.list(id));
+            req.setAttribute("docs", TaskLinkDao.docs(row.get("project_id")));
+            req.setAttribute("proposedDue", TaskDao.proposedResumeDue(id));
             req.setAttribute("canComment", Boolean.valueOf(!Web.isViewer(req)));
             req.getRequestDispatcher("/task/form.jsp").forward(req, resp);
             return;
@@ -419,13 +465,166 @@ public class TaskServlet extends HttpServlet {
                 return;
             }
             int progress = Web.i(req, "progress", 0);
-            TaskDao.updateProgress(id, progress, Web.p(req, "actualHours"));
-            LogDao.write(uid, Web.uname(req), "UPDATE", "task:" + id,
-                    "更新进度为 " + Math.max(0, Math.min(100, progress)) + "%", Web.ip(req));
+            String error = TaskDao.updateProgress(id, progress,
+                    Web.p(req, "actualHours"), Web.p(req, "reason"), uid, Web.uname(req));
+            if (!error.isEmpty()) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, error);
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "PROGRESS", "task:" + id,
+                    "更新进度：" + progress + "%", Web.ip(req));
             redirect(req, resp, "/task?action=editForm&id=" + id, "进度已更新");
             return;
         }
+        if ("pause".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            String error = TaskDao.pause(id, Web.p(req, "reason"), uid, Web.uname(req));
+            if (!error.isEmpty()) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, error);
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "PAUSE", "task:" + id,
+                    "暂停任务：" + Web.p(req, "reason"), Web.ip(req));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "任务已暂停");
+            return;
+        }
 
+        if ("resume".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            String error = TaskDao.resume(id, Web.p(req, "newDue"),
+                    Web.p(req, "reason"), uid, Web.uname(req));
+            if (!error.isEmpty()) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, error);
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "RESUME", "task:" + id,
+                    "恢复任务", Web.ip(req));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "任务已恢复，截止日期已顺延");
+            return;
+        }
+
+        if ("status".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            String error = TaskDao.changeStatus(id, Web.p(req, "status"),
+                    Web.p(req, "reason"), uid, Web.uname(req));
+            if (!error.isEmpty()) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, error);
+                return;
+            }
+            LogDao.write(uid, Web.uname(req), "STATUS", "task:" + id,
+                    "变更状态：" + Web.p(req, "status"), Web.ip(req));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "状态已更新");
+            return;
+        }
+
+        if ("checkAdd".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            TaskCheckDao.add(id, Web.p(req, "item"));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "检查项已添加");
+            return;
+        }
+
+        if ("checkToggle".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            TaskCheckDao.toggle(id, Web.p(req, "checkId"),
+                    "1".equals(Web.p(req, "checked")));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "检查项已更新");
+            return;
+        }
+
+        if ("checkDelete".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            TaskCheckDao.remove(id, Web.p(req, "checkId"));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "检查项已删除");
+            return;
+        }
+
+        if ("linkAdd".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            String type = Web.p(req, "linkType");
+            if (!"DOC".equals(type) && !"ATTACHMENT".equals(type)
+                    && !"RISK".equals(type) && !"ISSUE".equals(type)) {
+                type = "DOC";
+            }
+            String refId = Web.p(req, "refId");
+            String title = Web.p(req, "title");
+            String url = "";
+            try {
+                Part file = req.getPart("file");
+                if (file != null && file.getSize() > 0) {
+                    String[] saved = UploadUtil.save(file, "task-link");
+                    if (saved == null) {
+                        redirect(req, resp, "/task?action=editForm&id=" + id, "附件上传失败");
+                        return;
+                    }
+                    url = saved[1];
+                    if (title.isEmpty()) {
+                        title = saved[0];
+                    }
+                    type = "ATTACHMENT";
+                }
+            } catch (Exception e) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "附件上传失败");
+                return;
+            }
+            if ("DOC".equals(type) && Db.isId(refId)) {
+                Map<String, String> doc = Db.queryOne(
+                        "select name from pm_doc where id=" + refId);
+                if (doc != null) {
+                    title = doc.get("name");
+                    url = "/doc?action=download&id=" + refId;
+                }
+            }
+            if (title == null || title.trim().isEmpty()) {
+                redirect(req, resp, "/task?action=editForm&id=" + id, "关联标题不能为空");
+                return;
+            }
+            TaskLinkDao.add(id, type, refId, title, url, Web.p(req, "remark"),
+                    uid, Web.uname(req));
+            LogDao.write(uid, Web.uname(req), "LINK", "task:" + id,
+                    "新增关联：" + title, Web.ip(req));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "关联已添加");
+            return;
+        }
+
+        if ("linkDelete".equals(action)) {
+            Map<String, String> task = TaskDao.get(id, uid);
+            if (task == null || !canProgress(req, task)) {
+                redirect(req, resp, "/task?action=list", "没有操作权限");
+                return;
+            }
+            TaskLinkDao.remove(id, Web.p(req, "linkId"));
+            redirect(req, resp, "/task?action=editForm&id=" + id, "关联已删除");
+            return;
+        }
         resp.sendRedirect(ctx + "/task?action=list");
     }
 
@@ -486,5 +685,22 @@ public class TaskServlet extends HttpServlet {
         String sep = path.contains("?") ? "&" : "?";
         resp.sendRedirect(req.getContextPath() + path + sep + "msg="
                 + URLEncoder.encode(msg, "UTF-8"));
+    }
+    private static String nvl(String v) {
+        return v == null ? "" : v;
+    }
+
+    private static String taskStatusText(String s) {
+        if ("DOING".equals(s)) return "进行中";
+        if ("PAUSED".equals(s)) return "暂停";
+        if ("DONE".equals(s)) return "已完成";
+        if ("CANCELED".equals(s)) return "已取消";
+        return "待开始";
+    }
+
+    private static String taskPrioText(String p) {
+        if ("HIGH".equals(p)) return "高";
+        if ("LOW".equals(p)) return "低";
+        return "中";
     }
 }

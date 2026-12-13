@@ -11,13 +11,21 @@
     List<Map<String, String>> parents = (List<Map<String, String>>) request.getAttribute("parents");
     List<Map<String, String>> comments = (List<Map<String, String>>) request.getAttribute("comments");
     List<Map<String, String>> mentionUsers = (List<Map<String, String>>) request.getAttribute("mentionUsers");
-    if (mentionUsers == null) mentionUsers = new ArrayList<Map<String, String>>();
-    if (comments == null) comments = new ArrayList<Map<String, String>>();
-    if (projects == null) projects = new ArrayList<Map<String, String>>();
-    if (candidates == null) candidates = new ArrayList<Map<String, String>>();
-    if (members == null) members = new ArrayList<Map<String, String>>();
-    if (skills == null) skills = new ArrayList<Map<String, String>>();
-    if (parents == null) parents = new ArrayList<Map<String, String>>();
+    List<Map<String, String>> checks = (List<Map<String, String>>) request.getAttribute("checks");
+    List<Map<String, String>> links = (List<Map<String, String>>) request.getAttribute("links");
+    List<Map<String, String>> statusLogs = (List<Map<String, String>>) request.getAttribute("statusLogs");
+    List<Map<String, String>> docs = (List<Map<String, String>>) request.getAttribute("docs");
+    if (checks == null) checks = new ArrayList<Map<String, String>>();
+    if (links == null) links = new ArrayList<Map<String, String>>();
+    if (statusLogs == null) statusLogs = new ArrayList<Map<String, String>>();
+    if (docs == null) docs = new ArrayList<Map<String, String>>();
+
+    int checkTotal = request.getAttribute("checkTotal") == null ? 0
+            : ((Integer) request.getAttribute("checkTotal")).intValue();
+    int checkDone = request.getAttribute("checkDone") == null ? 0
+            : ((Integer) request.getAttribute("checkDone")).intValue();
+    String proposedDue = (String) request.getAttribute("proposedDue");
+    if (proposedDue == null) proposedDue = "";
 
     boolean canComment = Boolean.TRUE.equals(request.getAttribute("canComment"));
     boolean edit = row != null;
@@ -30,7 +38,11 @@
     String vAssignee = edit ? row.get("assignee_id") : "";
     String vPrio = edit ? row.get("priority") : "MID";
     String vStatus = edit ? row.get("status") : "TODO";
+    boolean paused = "PAUSED".equals(vStatus);
+    boolean closed = "DONE".equals(vStatus) || "CANCELED".equals(vStatus);
     String vProgress = edit ? row.get("progress") : "0";
+    String vMode = edit ? row.get("progress_mode") : "MANUAL";
+    if (vMode == null || vMode.isEmpty()) vMode = "MANUAL";
     String vStart = edit ? row.get("start_date") : "";
     String vDue = edit ? row.get("due_date") : "";
     String vEstimate = edit ? row.get("estimate_hours") : "0";
@@ -123,18 +135,16 @@
                 </select>
             </div>
             <div class="field">
-                <label>状态</label>
-                <select name="status" <%= ro %>>
-                    <option value="TODO" <%= "TODO".equals(vStatus) ? "selected" : "" %>>待开始</option>
-                    <option value="DOING" <%= "DOING".equals(vStatus) ? "selected" : "" %>>进行中</option>
-                    <option value="PAUSED" <%= "PAUSED".equals(vStatus) ? "selected" : "" %>>暂停</option>
-                    <option value="DONE" <%= "DONE".equals(vStatus) ? "selected" : "" %>>已完成</option>
-                    <option value="CANCELED" <%= "CANCELED".equals(vStatus) ? "selected" : "" %>>已取消</option>
-                </select>
+                <label>当前状态</label>
+                <div style="padding:9px 12px;border:1px solid #e5e7eb;border-radius:8px;background:#f8fafc">
+                    <%= taskStatusText(vStatus) %>
+                </div>
             </div>
             <div class="field">
-                <label>完成百分比</label>
-                <input type="number" name="progress" min="0" max="100" value="<%= h(vProgress) %>" <%= ro %>>
+                <label>完成进度</label>
+                <div style="padding:9px 12px;border:1px solid #e5e7eb;border-radius:8px;background:#f8fafc">
+                    <%= h(vProgress) %>%（<%= "CHECKLIST".equals(vMode) ? "检查项自动" : "手动" %>）
+                </div>
             </div>
             <div class="field">
                 <label>开始日期</label>
@@ -215,6 +225,173 @@
         </div>
     </form>
 </div>
+<% if (edit) { %>
+<div class="card">
+    <h3>状态、暂停与恢复</h3>
+
+    <div class="flex" style="gap:8px;flex-wrap:wrap;align-items:center">
+        <form method="post" action="<%= ctx %>/task?action=status&id=<%= id %>">
+            <select name="status">
+                <option value="TODO" <%= "TODO".equals(vStatus) ? "selected" : "" %>>待开始</option>
+                <option value="DOING" <%= "DOING".equals(vStatus) ? "selected" : "" %>>进行中</option>
+                <option value="DONE" <%= "DONE".equals(vStatus) ? "selected" : "" %>>已完成</option>
+                <option value="CANCELED" <%= "CANCELED".equals(vStatus) ? "selected" : "" %>>已取消</option>
+            </select>
+            <input name="reason" placeholder="变更原因（取消必填）" style="width:220px">
+            <button class="btn btn-primary" type="submit">更新状态</button>
+        </form>
+
+        <% if (!paused && !closed) { %>
+        <form method="post" action="<%= ctx %>/task?action=pause&id=<%= id %>">
+            <input name="reason" required placeholder="暂停原因（必填）" style="width:220px">
+            <button class="btn" type="submit">暂停任务</button>
+        </form>
+        <% } %>
+
+        <% if (paused) { %>
+        <form method="post" action="<%= ctx %>/task?action=resume&id=<%= id %>">
+            <input type="date" name="newDue" value="<%= h(proposedDue) %>">
+            <input name="reason" placeholder="恢复说明" style="width:180px">
+            <button class="btn btn-primary" type="submit">恢复任务</button>
+        </form>
+        <span class="muted">默认按暂停天数顺延，可手动改日期</span>
+        <% } %>
+
+        <% if (!closed) { %>
+        <a class="btn" href="<%= ctx %>/approval?action=applyForm&taskId=<%= id %>">申请延期</a>
+        <% } %>
+    </div>
+
+    <% if (paused) { %>
+    <div class="alert" style="margin-top:10px">
+        暂停原因：<%= h(row.get("pause_reason")) %>；
+        暂停时间：<%= h(row.get("pause_time")) %>
+    </div>
+    <% } %>
+</div>
+<% } %>
+<% if (edit) { %>
+<div class="card" id="checks">
+    <h3>检查项
+        <span class="muted"><%= checkDone %>/<%= checkTotal %></span>
+    </h3>
+
+    <% for (Map<String, String> c : checks) { %>
+    <div class="flex" style="gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f1f5f9">
+        <form method="post" action="<%= ctx %>/task?action=checkToggle&id=<%= id %>" style="margin:0">
+            <input type="hidden" name="checkId" value="<%= c.get("id") %>">
+            <label style="display:flex;gap:6px;align-items:center;margin:0">
+                <input type="checkbox" name="checked" value="1"
+                       onchange="this.form.submit()"
+                    <%= "1".equals(c.get("done_flag")) ? "checked" : "" %>>
+                <span style="<%= "1".equals(c.get("done_flag")) ? "text-decoration:line-through;color:#94a3b8" : "" %>">
+                    <%= h(c.get("item")) %>
+                </span>
+            </label>
+        </form>
+
+        <form method="post" action="<%= ctx %>/task?action=checkDelete&id=<%= id %>" style="margin:0">
+            <input type="hidden" name="checkId" value="<%= c.get("id") %>">
+            <button class="btn btn-sm btn-danger" type="submit"
+                    onclick="return confirm('删除这个检查项？')">删除</button>
+        </form>
+    </div>
+    <% } %>
+
+    <% if (checks.isEmpty()) { %>
+    <div class="empty">暂无检查项，添加后勾选可自动计算进度</div>
+    <% } %>
+
+    <form method="post" action="<%= ctx %>/task?action=checkAdd&id=<%= id %>"
+          class="flex" style="gap:8px;margin-top:10px">
+        <input name="item" required maxlength="255"
+               placeholder="新增检查项，例如：完成接口联调" style="flex:1">
+        <button class="btn btn-primary" type="submit">添加</button>
+    </form>
+</div>
+<% } %>
+<% if (edit) { %>
+<div class="card">
+    <h3>关联文档 / 附件 / 风险 / 问题</h3>
+
+    <form method="post" action="<%= ctx %>/task?action=linkAdd&id=<%= id %>"
+          enctype="multipart/form-data" class="form-grid">
+        <div class="field">
+            <label>类型</label>
+            <select name="linkType">
+                <option value="DOC">项目文档</option>
+                <option value="ATTACHMENT">上传附件</option>
+                <option value="RISK">风险</option>
+                <option value="ISSUE">问题</option>
+            </select>
+        </div>
+        <div class="field">
+            <label>选择文档（类型=文档时）</label>
+            <select name="refId">
+                <option value="">不选</option>
+                <% for (Map<String, String> d : docs) { %>
+                <option value="<%= d.get("id") %>"><%= h(d.get("name")) %></option>
+                <% } %>
+            </select>
+        </div>
+        <div class="field">
+            <label>标题</label>
+            <input name="title" maxlength="255" placeholder="风险/问题标题；选文档可留空">
+        </div>
+        <div class="field">
+            <label>上传附件</label>
+            <input type="file" name="file">
+        </div>
+        <div class="field full">
+            <label>备注</label>
+            <input name="remark" maxlength="500" placeholder="可选">
+        </div>
+        <div class="field full">
+            <button class="btn btn-primary" type="submit">添加关联</button>
+        </div>
+    </form>
+
+    <% for (Map<String, String> l : links) { %>
+    <div class="flex" style="gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9">
+        <b><%= h(l.get("title")) %></b>
+        <span class="badge"><%= h(l.get("link_type")) %></span>
+        <span class="muted"><%= h(l.get("remark")) %></span>
+        <% if ("ATTACHMENT".equals(l.get("link_type"))) { %>
+        <a class="btn btn-sm" href="<%= ctx %>/attachment?action=taskLink&id=<%= l.get("id") %>">下载</a>
+        <% } else if ("DOC".equals(l.get("link_type"))) { %>
+        <a class="btn btn-sm" href="<%= ctx %>/doc?action=download&id=<%= l.get("ref_id") %>">打开</a>
+        <% } %>
+        <form method="post" action="<%= ctx %>/task?action=linkDelete&id=<%= id %>" style="margin:0">
+            <input type="hidden" name="linkId" value="<%= l.get("id") %>">
+            <button class="btn btn-sm btn-danger" type="submit"
+                    onclick="return confirm('删除这个关联？')">删除</button>
+        </form>
+    </div>
+    <% } %>
+
+    <% if (links.isEmpty()) { %>
+    <div class="empty"></div>
+    <% } %>
+</div>
+<% } %>
+<% if (edit) { %>
+<div class="card">
+    <h3>状态 / 进度变更记录</h3>
+    <% for (Map<String, String> log : statusLogs) { %>
+    <div style="padding:8px 0;border-bottom:1px solid #f1f5f9">
+        <span class="muted"><%= h(log.get("create_time")) %></span>
+        <b><%= h(log.get("operator_name")) %></b>
+        <span><%= h(log.get("action")) %></span>
+        <span><%= h(log.get("from_status")) %> → <%= h(log.get("to_status")) %></span>
+        <span><%= h(log.get("progress")) %>%</span>
+        <span class="muted"><%= h(log.get("reason")) %></span>
+    </div>
+    <% } %>
+    <% if (statusLogs.isEmpty()) { %>
+    <div class="empty"></div>
+    <% } %>
+</div>
+<% } %>
 <% if (edit) { %>
 <div class="card" id="comments">
     <h3>讨论与回复</h3>

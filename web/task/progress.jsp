@@ -27,6 +27,10 @@
                 <input type="number" step="0.5" min="0" name="actualHours"
                        value="<%= h(row.get("actual_hours")) %>">
             </div>
+            <div class="field full">
+                <label>变更说明</label>
+                <input name="reason" maxlength="500" placeholder="例如：完成接口联调，进度更新">
+            </div>
         </div>
         <div class="mt flex">
             <button class="btn btn-primary" type="submit">保存</button>

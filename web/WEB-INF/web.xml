@@ -215,6 +215,10 @@
         <listener-class>pm.util.FineRemindJob</listener-class>
     </listener>
 
+    <listener>
+        <listener-class>pm.util.TaskDueRemindJob</listener-class>
+    </listener>
+
     <!-- 第三方 REST 接口 -->
     <servlet>
         <servlet-name>api</servlet-name>
