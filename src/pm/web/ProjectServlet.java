@@ -9,14 +9,18 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
 
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// 项目：列表、详情、保存、删除、归档、状态流转、成员维护
+// 项目：列表、详情、导出、生命周期看板、保存、删除、归档、状态流转、成员维护
 // 页面在 web/project/ 下
 public class ProjectServlet extends HttpServlet {
 
@@ -52,6 +56,10 @@ public class ProjectServlet extends HttpServlet {
             req.setAttribute("row", row);
             req.setAttribute("users", UserDao.activeUsers());
             req.getRequestDispatcher("/project/form.jsp").forward(req, resp);
+        } else if ("export".equals(action)) {
+            export(req, resp);                 // PM-009 导出当前查询结果
+        } else if ("stage".equals(action)) {
+            stage(req, resp);                  // PM-013 生命周期看板
         } else if ("view".equals(action)) {
             view(req, resp);
         } else {
@@ -263,6 +271,7 @@ public class ProjectServlet extends HttpServlet {
         String type = Web.p(req, "projectType");
         String priority = Web.p(req, "priority");
         String sort = Web.p(req, "sort");
+        String tag = Web.p(req, "tag");
         int page = Math.max(1, Web.i(req, "page", 1));
         boolean all = Web.isAdmin(req);
         String uid = Web.uid(req);
@@ -278,8 +287,8 @@ public class ProjectServlet extends HttpServlet {
             page = 1;
             pages = 1;
         } else {
-            total = ProjectDao.count(keyword, status, type, priority, uid, all);
-            rows = ProjectDao.list(keyword, status, type, priority, sort, page, PAGE_SIZE, uid, all);
+            total = ProjectDao.count(keyword, status, type, priority, tag, uid, all);
+            rows = ProjectDao.list(keyword, status, type, priority, tag, sort, page, PAGE_SIZE, uid, all);
             pages = (int) Math.ceil(total / (double) PAGE_SIZE);
         }
 
@@ -295,6 +304,8 @@ public class ProjectServlet extends HttpServlet {
         req.setAttribute("fType", type);
         req.setAttribute("fPriority", priority);
         req.setAttribute("fSort", sort);
+        req.setAttribute("fTag", tag);
+        req.setAttribute("allTags", pm.dao.TagDao.listAll());
         req.getRequestDispatcher("/project/list.jsp").forward(req, resp);
     }
 
@@ -310,6 +321,8 @@ public class ProjectServlet extends HttpServlet {
         }
         req.setAttribute("row", row);
         req.setAttribute("statusLogs", ProjectDao.statusLogs(id));
+        req.setAttribute("nav", ProjectDao.neighbors(id, Web.uid(req), Web.isAdmin(req)));  // PM-012
+        req.setAttribute("projectTags", pm.dao.TagDao.byProject(id));                        // PM-007
         req.setAttribute("members", ProjectDao.members(id));
         req.setAttribute("tasks", pm.dao.Db.query(
                 "select t.id,t.title,t.status,t.progress,t.due_date,ifnull(u.user_name,'未分配') as assignee"
@@ -321,6 +334,74 @@ public class ProjectServlet extends HttpServlet {
         req.setAttribute("fineTotal", pm.dao.Db.queryLong(
                 "select ifnull(sum(amount),0) from pm_fine where project_id=" + id));
         req.getRequestDispatcher("/project/view.jsp").forward(req, resp);
+    }
+
+    // PM-009 把当前查询条件的结果导出成 Excel
+    private void export(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String keyword = Web.p(req, "keyword");
+        String status = Web.p(req, "status");
+        String type = Web.p(req, "projectType");
+        String priority = Web.p(req, "priority");
+        String sort = Web.p(req, "sort");
+        String tag = Web.p(req, "tag");
+        String uid = Web.uid(req);
+        boolean all = Web.isAdmin(req);
+
+        List<Map<String, String>> rows =
+                ProjectDao.list(keyword, status, type, priority, tag, sort, 1, 100000, uid, all);
+
+        HSSFWorkbook wb = new HSSFWorkbook();
+        Sheet sheet = wb.createSheet("project");
+        String[] heads = {"编号", "名称", "类型", "优先级", "状态", "负责人", "进度(%)", "开始", "截止"};
+        Row head = sheet.createRow(0);
+        for (int i = 0; i < heads.length; i++) {
+            head.createCell(i).setCellValue(heads[i]);
+        }
+        int r = 1;
+        for (Map<String, String> row : rows) {
+            Row x = sheet.createRow(r++);
+            x.createCell(0).setCellValue(row.get("project_no"));
+            x.createCell(1).setCellValue(row.get("name"));
+            x.createCell(2).setCellValue(ProjectDao.typeText(row.get("project_type")));
+            x.createCell(3).setCellValue(ProjectDao.priorityText(row.get("priority")));
+            x.createCell(4).setCellValue(ProjectDao.statusText(row.get("status")));
+            x.createCell(5).setCellValue(row.get("owner_name"));
+            x.createCell(6).setCellValue(row.get("progress"));
+            x.createCell(7).setCellValue(row.get("start_date"));
+            x.createCell(8).setCellValue(row.get("end_date"));
+        }
+        String fileName = "projects-" + Db.today() + ".xls";
+        resp.setContentType("application/vnd.ms-excel;charset=UTF-8");
+        resp.setHeader("Content-Disposition", "attachment;filename=" + fileName);
+        wb.write(resp.getOutputStream());
+        resp.getOutputStream().flush();
+    }
+
+    // PM-013 生命周期看板：按启动/规划/执行/监控/收尾汇总
+    private void stage(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+        String uid = Web.uid(req);
+        boolean all = Web.isAdmin(req);
+
+        Map<String, Long> cnt = new LinkedHashMap<String, Long>();
+        cnt.put("PENDING", 0L);
+        cnt.put("RUNNING", 0L);
+        cnt.put("PAUSED", 0L);
+        cnt.put("DONE", 0L);
+        cnt.put("CANCELED", 0L);
+        cnt.put("ARCHIVED", 0L);
+        for (Map<String, String> r : ProjectDao.countByStatus(uid, all)) {
+            String s = r.get("status");
+            if (cnt.containsKey(s)) {
+                try {
+                    cnt.put(s, Long.valueOf(r.get("cnt")));
+                } catch (Exception ignore) {
+                }
+            }
+        }
+        req.setAttribute("cnt", cnt);
+        req.setAttribute("total", Long.valueOf(ProjectDao.countAll(uid, all)));
+        req.getRequestDispatcher("/project/stage.jsp").forward(req, resp);
     }
 
     private void deny(HttpServletRequest req, HttpServletResponse resp) throws IOException {

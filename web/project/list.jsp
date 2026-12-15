@@ -13,6 +13,10 @@
     String fType = (String) request.getAttribute("fType");
     String fPriority = (String) request.getAttribute("fPriority");
     String fSort = (String) request.getAttribute("fSort");
+    String fTag = (String) request.getAttribute("fTag");
+    List<Map<String, String>> allTags = (List<Map<String, String>>) request.getAttribute("allTags");
+    if (allTags == null) allTags = new ArrayList<Map<String, String>>();
+    if (fTag == null) fTag = "";
     if (fKeyword == null) fKeyword = "";
     if (fStatus == null) fStatus = "";
     if (fType == null) fType = "";
@@ -23,7 +27,8 @@
     boolean recycleMode = Boolean.TRUE.equals(recycleFlag);
     long deletedCount = request.getAttribute("deletedCount") == null ? 0 : (Long) request.getAttribute("deletedCount");
     String qs = "&keyword=" + java.net.URLEncoder.encode(fKeyword, "UTF-8")
-            + "&status=" + fStatus + "&projectType=" + fType + "&priority=" + fPriority + "&sort=" + fSort;
+            + "&status=" + fStatus + "&projectType=" + fType + "&priority=" + fPriority
+            + "&sort=" + fSort + "&tag=" + java.net.URLEncoder.encode(fTag, "UTF-8");
 %>
 <div class="page-title">
     <div>
@@ -42,6 +47,9 @@
     <% if (recycleMode) { %>
     <a class="btn" href="<%= ctx %>/project?action=list">返回项目列表</a>
     <% } else { %>
+    <a class="btn" href="<%= ctx %>/project?action=stage">生命周期看板</a>
+    <a class="btn" href="<%= ctx %>/project?action=export<%= qs %>">导出 Excel</a>
+    <a class="btn" href="<%= ctx %>/tag?action=list">标签管理</a>
     <a class="btn" href="<%= ctx %>/project?action=list&recycle=1">回收站<%= deletedCount > 0 ? "（" + deletedCount + "）" : "" %></a>
     <% } %>
 </div>
@@ -92,6 +100,15 @@
                 <option value="budget" <%= "budget".equals(fSort) ? "selected" : "" %>>预算从高到低</option>
                 <option value="name" <%= "name".equals(fSort) ? "selected" : "" %>>名称 A→Z</option>
                 <option value="new" <%= "new".equals(fSort) ? "selected" : "" %>>最新创建</option>
+            </select>
+        </div>
+        <div class="field">
+            <label>标签</label>
+            <select name="tag">
+                <option value="">全部</option>
+                <% for (Map<String, String> tg : allTags) { %>
+                <option value="<%= h(tg.get("name")) %>" <%= tg.get("name").equals(fTag) ? "selected" : "" %>><%= h(tg.get("name")) %></option>
+                <% } %>
             </select>
         </div>
         <div class="field">
