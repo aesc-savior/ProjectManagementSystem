@@ -39,6 +39,9 @@
     //任务百分比完成率
     int doneRate = 0;
     if (taskTotal > 0) { doneRate = (int) Math.round(taskDone * 100.0 / taskTotal); }
+    //统计报表快照列表
+    List<Map<String, String>> snapshotList = StatDao.listSnapshots(uid);
+    if (snapshotList == null) snapshotList = new ArrayList<Map<String, String>>();
 %>
 <!--打印样式：去除按钮和自定义报表-->
 <style>
@@ -224,6 +227,60 @@
     </table>
     <% } %>
 </div>
+<!--统计快照-->
+<div class="card print-hide">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 style="margin:0;">统计快照</h3>
+        <form action="<%= ctx %>/stat" method="post" style="margin:0;">
+            <input type="hidden" name="action" value="saveSnapshot">
+            <button class="btn btn-primary" type="submit">保存统计快照</button>
+        </form>
+    </div>
+    <% if (snapshotList.isEmpty()) { %>
+    <div class="empty" style="text-align:center; padding:20px;">暂无快照</div>
+    <% } else { %>
+    <table class="grid">
+        <thead>
+        <tr>
+            <th>快照名称</th>
+            <th style="width:180px;">创建时间</th>
+            <th style="width:280px;">操作</th>
+        </tr>
+        </thead>
+        <tbody>
+        <% for (int i = 0; i < snapshotList.size(); i++) {
+            Map<String, String> s = snapshotList.get(i);
+        %>
+        <tr>
+            <td><%= h(s.get("name")) %></td>
+            <td><%= h(s.get("create_time")) %></td>
+            <td>
+                <button type="button" class="btn btn-sm" onclick="previewSnapshot('<%= s.get("id") %>')">预览</button>
+                <a class="btn btn-sm btn-primary" href="<%= ctx %>/stat?action=downloadSnapshot&id=<%= s.get("id") %>">下载</a>
+                <button type="button" class="btn btn-sm" onclick="renameSnapshot('<%= s.get("id") %>','<%= h(s.get("name")).replace("'","\\'") %>')">改名</button>
+                <form action="<%= ctx %>/stat" method="post" style="display:inline;" onsubmit="return confirm('确定删除该快照吗？');">
+                    <input type="hidden" name="action" value="deleteSnapshot">
+                    <input type="hidden" name="id" value="<%= s.get("id") %>">
+                    <button type="submit" class="btn btn-sm" style="color:#dc3545;">删除</button>
+                </form>
+            </td>
+        </tr>
+        <% } %>
+        </tbody>
+    </table>
+    <% } %>
+</div>
+<!--统计快照预览-->
+<div id="snapshotPreviewModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
+    <div style="position:relative; margin:60px auto; background:#fff; width:80%; max-height:80%; overflow:auto; padding:20px; border-radius:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+            <h3 style="margin:0;">快照预览</h3>
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('snapshotPreviewModal').style.display='none';">关闭</button>
+        </div>
+        <div id="snapshotPreviewBody"></div>
+    </div>
+</div>
+
 <script>
     var currentStatus = "<%= customStatus %>";
     //根据维度更新自定义报表状态下拉框
@@ -267,6 +324,43 @@
                 statusSelect.selectedIndex = i;
             }
         }
+    }
+    function escapeHtml(s) {//转换特殊字符
+        if (s === null || s === undefined) return '';
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    //快照预览
+    function previewSnapshot(id) {
+        fetch('<%= ctx %>/stat?action=previewSnapshot&id=' + id)
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                var html = '<table class="grid"><thead><tr>';//快照表格html
+                (data.headers || []).forEach(function(h) { html += '<th>' + escapeHtml(h) + '</th>'; });
+                html += '</tr></thead><tbody>';//结束表头
+                (data.rows || []).forEach(function(row) {//遍历每一行
+                    html += '<tr>';
+                    row.forEach(function(cell) { html += '<td>' + escapeHtml(cell) + '</td>'; });
+                    html += '</tr>';
+                });
+                html += '</tbody></table>';
+                document.getElementById('snapshotPreviewBody').innerHTML = html;
+                document.getElementById('snapshotPreviewModal').style.display = 'block';
+            });
+    }
+    function renameSnapshot(id, oldName) {//修改快照名称
+        var newName = prompt('请输入新的快照名称', oldName);
+        if (newName === null) return;
+        newName = newName.trim();
+        if (newName === '') { alert('名称不能为空'); return; }
+        var form = document.createElement('form');
+        form.method = 'POST';
+        form.action = '<%= ctx %>/stat';
+        var f1 = document.createElement('input'); f1.type='hidden'; f1.name='action'; f1.value='renameSnapshot';
+        var f2 = document.createElement('input'); f2.type='hidden'; f2.name='id'; f2.value=id;
+        var f3 = document.createElement('input'); f3.type='hidden'; f3.name='name'; f3.value=newName;
+        form.appendChild(f1); form.appendChild(f2); form.appendChild(f3);
+        document.body.appendChild(form);
+        form.submit();
     }
 
     window.onload = function() {
