@@ -47,6 +47,10 @@ Page({
     wx.navigateTo({ url: '/pages/fine/list' })
   },
 
+  toDoc() {
+    wx.navigateTo({ url: '/pages/doc/list' })
+  },
+
   toNotice() {
     wx.navigateTo({ url: '/pages/notice/list' })
   },
