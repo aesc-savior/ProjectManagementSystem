@@ -28,6 +28,26 @@ public class UserDao {
         return u;
     }
 
+    // 登录失败原因（写登录失败日志用）：账号不存在 / 账号已停用 / 密码错误；成功返回空串
+    public static String loginFailReason(String loginId, String password) {
+        if (loginId == null || loginId.trim().isEmpty()) {
+            return "登录账号为空";
+        }
+        Map<String, String> u = Db.queryOne(
+                "select id, login_id, user_name, password, salt, status, del_flag from pm_user"
+                        + " where login_id='" + Db.esc(loginId) + "'");
+        if (u == null || "1".equals(u.get("del_flag"))) {
+            return "账号不存在";
+        }
+        if (!"NORMAL".equals(u.get("status"))) {
+            return "账号已停用";
+        }
+        if (password == null || !PasswordUtil.matches(password, u.get("salt"), u.get("password"))) {
+            return "密码错误";
+        }
+        return "";
+    }
+
     public static List<Map<String, String>> list(String keyword) {
         String where = " where del_flag=0";
         if (keyword != null && !keyword.trim().isEmpty()) {

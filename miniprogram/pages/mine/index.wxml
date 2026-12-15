@@ -47,6 +47,10 @@
       <text>罚款台账</text>
       <text class="arrow">›</text>
     </view>
+    <view class="entry" bindtap="toDoc">
+      <text>项目文档</text>
+      <text class="arrow">›</text>
+    </view>
     <view class="entry" bindtap="toNotice">
       <text>通知公告</text>
       <text class="arrow">›</text>

@@ -1,0 +1,27 @@
+.hero {
+  padding: 48rpx 32rpx 36rpx;
+  background: linear-gradient(135deg, #2b6cff 0%, #4b8bff 100%);
+  color: #fff;
+}
+
+.hero-ext {
+  display: inline-block;
+  padding: 4rpx 16rpx;
+  font-size: 22rpx;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 8rpx;
+}
+
+.hero-name {
+  margin-top: 16rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.hero-sub {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  opacity: 0.85;
+}

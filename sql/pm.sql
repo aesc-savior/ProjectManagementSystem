@@ -339,6 +339,7 @@ CREATE TABLE pm_log (
                         target      VARCHAR(128) DEFAULT NULL,
                         detail      VARCHAR(500) DEFAULT NULL,
                         ip          VARCHAR(64)  DEFAULT NULL,
+                        result      VARCHAR(16)  NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS/FAILED',
                         create_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         PRIMARY KEY (id),
                         KEY idx_time (create_time),

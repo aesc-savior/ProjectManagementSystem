@@ -2,6 +2,7 @@ package pm.mp;
 
 import pm.dao.ApprovalDao;
 import pm.dao.Db;
+import pm.dao.DocDao;
 import pm.dao.FineDao;
 import pm.dao.LogDao;
 import pm.dao.ProjectDao;
@@ -16,8 +17,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.net.URLEncoder;
 import java.time.LocalDate;
 import java.time.temporal.IsoFields;
 import java.util.ArrayList;
@@ -116,6 +122,11 @@ public class MpApiServlet extends HttpServlet {
         }
         if ("notices".equals(head)) {
             notices(req, resp, id);
+            return;
+        }
+        // 文档：/docs 列表、/docs/{id} 详情、/docs/{id}/file 下载（小程序 openDocument 用）
+        if ("docs".equals(head)) {
+            docs(req, resp, id, seg.length > 2 ? seg[2] : "");
             return;
         }
         if ("approvals".equals(head)) {
@@ -336,6 +347,127 @@ public class MpApiServlet extends HttpServlet {
         int size = size(req);
         List<Map<String, String>> rows = MpQuery.notices(uid(req), all(req), (page - 1) * size, size);
         paged(resp, rows, MpQuery.countNotices(uid(req), all(req)), page, size);
+    }
+
+    // ================= 文档：小程序端查看 / 下载（PM-121） =================
+
+    private void docs(HttpServletRequest req, HttpServletResponse resp, String id, String sub)
+            throws IOException {
+        Map<String, String> u = user(req);
+        boolean all = all(req);
+
+        if (!id.isEmpty()) {
+            Map<String, String> d = DocDao.get(id);
+            if (d == null || !canAccessDoc(d, u, all)) {
+                fail(resp, 404, 404, "文档不存在或无权查看");
+                return;
+            }
+            if ("file".equals(sub)) {
+                sendDocFile(req, resp, d);
+                return;
+            }
+            ok(resp, Json.obj().put("doc", docJson(d)));
+            return;
+        }
+
+        String projectId = param(req, "projectId");
+        String keyword = param(req, "keyword");
+        // 可见性（PUBLIC / 项目成员 / 指定人员 / 管理员全量）由 DocDao.list 过滤，
+        // 这里只做内存分页，避免为一个只读列表再造一套 SQL
+        List<Map<String, String>> rows = DocDao.list(Db.isId(projectId) ? projectId : "",
+                "", null, keyword, "", "0", uid(req), all);
+        int page = Math.max(1, intParam(req, "page", 1));
+        int size = size(req);
+        int from = Math.min((page - 1) * size, rows.size());
+        int to = Math.min(from + size, rows.size());
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        for (Map<String, String> d : rows.subList(from, to)) {
+            out.add(docMap(d));
+        }
+        paged(resp, out, rows.size(), page, size);
+    }
+
+    // 与 PC 端 DocServlet.canAccess 同口径，只是把 session 换成 token 里的用户
+    private boolean canAccessDoc(Map<String, String> d, Map<String, String> u, boolean all) {
+        String me = u == null ? "" : nz(u.get("user_id"));
+        String role = u == null ? "" : nz(u.get("role_code"));
+        String vis = nz(d.get("visibility"));
+        return all
+                || me.equals(d.get("uploader_id"))
+                || ("PM".equals(role) && ProjectDao.canManage(d.get("project_id"), me, role, all))
+                || "PUBLIC".equals(vis)
+                || ("PROJECT".equals(vis) && ProjectDao.canView(d.get("project_id"), me, all))
+                || ("PRIVATE".equals(vis) && DocDao.hasPermission(d.get("id"), me));
+    }
+
+    private Json docJson(Map<String, String> d) {
+        long size = longOf(nz(d.get("size")));
+        return Json.obj()
+                .put("id", nz(d.get("id")))
+                .put("name", nz(d.get("name")))
+                .put("ext", nz(d.get("ext")))
+                .put("size", size)
+                .put("sizeText", sizeText(size))
+                .put("version", nz(d.get("version")))
+                .put("visibility", nz(d.get("visibility")))
+                .put("description", nz(d.get("description")))
+                .put("tags", nz(d.get("tags")))
+                .put("projectId", nz(d.get("project_id")))
+                .put("projectName", nz(d.get("project_name")))
+                .put("uploader", nz(d.get("uploader")))
+                .put("createTime", nz(d.get("create_time")));
+    }
+
+    private Map<String, String> docMap(Map<String, String> d) {
+        long size = longOf(nz(d.get("size")));
+        Map<String, String> m = new LinkedHashMap<String, String>();
+        m.put("id", nz(d.get("id")));
+        m.put("name", nz(d.get("name")));
+        m.put("ext", nz(d.get("ext")));
+        m.put("size", String.valueOf(size));
+        m.put("sizeText", sizeText(size));
+        m.put("version", nz(d.get("version")));
+        m.put("visibility", nz(d.get("visibility")));
+        m.put("description", nz(d.get("description")));
+        m.put("tags", nz(d.get("tags")));
+        m.put("projectId", nz(d.get("project_id")));
+        m.put("projectName", nz(d.get("project_name")));
+        m.put("uploader", nz(d.get("uploader")));
+        m.put("createTime", nz(d.get("create_time")));
+        return m;
+    }
+
+    private String sizeText(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024L * 1024) {
+            return String.format("%.1f KB", bytes / 1024.0);
+        }
+        return String.format("%.1f MB", bytes / 1024.0 / 1024.0);
+    }
+
+    // 输出文件流：小程序 wx.downloadFile 带 Authorization 头请求这个地址
+    private void sendDocFile(HttpServletRequest req, HttpServletResponse resp, Map<String, String> d)
+            throws IOException {
+        File file = new File(nz(d.get("path")));
+        if (!file.exists()) {
+            fail(resp, 404, 404, "文件不存在（可能已被清理）");
+            return;
+        }
+        String name = URLEncoder.encode(nz(d.get("name")), "UTF-8").replace("+", "%20");
+        resp.setContentType("application/octet-stream");
+        resp.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + name);
+        try (InputStream in = new FileInputStream(file); OutputStream out = resp.getOutputStream()) {
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+        }
+        Map<String, String> me = user(req);
+        LogDao.write(uid(req), me == null ? "" : nz(me.get("user_name")), "DOWNLOAD",
+                "mp:doc:" + d.get("id"), "小程序下载：" + nz(d.get("name")), ip(req));
     }
 
     private void approvals(HttpServletRequest req, HttpServletResponse resp, String id) throws IOException {
