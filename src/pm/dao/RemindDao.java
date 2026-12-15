@@ -1,5 +1,6 @@
 package pm.dao;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -74,5 +75,39 @@ public class RemindDao {
     public static List<Map<String, String>> managers() {
         return Db.query("select id, user_name from pm_user where del_flag=0 and status='NORMAL'"
                 + " and role_code in ('ADMIN','PM') order by id");
+    }
+
+    // PM-077 消息收发记录：按类型 / 状态 / 时间筛选
+    public static List<Map<String, String>> records(String uid, String type, String state,
+                                                    String from, String to) {
+        if (!Db.isId(uid)) {
+            return new ArrayList<Map<String, String>>();
+        }
+        StringBuilder w = new StringBuilder(" where user_id=" + uid);
+        if (type != null && type.matches("[A-Z]{3,10}")) {
+            w.append(" and type='").append(Db.esc(type)).append("'");
+        }
+        if ("0".equals(state) || "1".equals(state)) {
+            w.append(" and read_flag=").append(state);
+        } else if ("FAILED".equals(state)) {
+            w.append(" and wechat_status in ('FAILED','PENDING')");
+        }
+        if (from != null && from.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            w.append(" and create_time >= '").append(from).append(" 00:00:00'");
+        }
+        if (to != null && to.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            w.append(" and create_time <= '").append(to).append(" 23:59:59'");
+        }
+        return Db.query("select id,user_id,user_name,type,title,content,target_url,read_flag,"
+                + "create_time,wechat_status,wechat_detail from pm_remind" + w
+                + " order by id desc limit 200");
+    }
+
+    // 失败消息重发：把渠道状态重置成待发送
+    public static void resend(String id, String uid) {
+        if (Db.isId(id)) {
+            Db.update("update pm_remind set wechat_status='PENDING', wechat_detail='手动重发'"
+                    + " where id=" + id + " and user_id=" + Db.esc(uid));
+        }
     }
 }

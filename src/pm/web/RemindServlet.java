@@ -39,6 +39,22 @@ public class RemindServlet extends HttpServlet {
             return;
         }
 
+        // PM-077 消息收发记录
+        if ("records".equals(action)) {
+            String type = Web.p(req, "type");
+            String state = Web.p(req, "state");
+            String from = Web.p(req, "from");
+            String to = Web.p(req, "to");
+            req.setAttribute("rows", RemindDao.records(uid, type, state, from, to));
+            req.setAttribute("fType", type);
+            req.setAttribute("fState", state);
+            req.setAttribute("fFrom", from);
+            req.setAttribute("fTo", to);
+            req.setAttribute("unread", RemindDao.unreadCount(uid));
+            req.getRequestDispatcher("/remind/records.jsp").forward(req, resp);
+            return;
+        }
+
         String type = Web.p(req, "type");
         req.setAttribute("rows", RemindDao.list(uid, type));
         req.setAttribute("fType", type);
@@ -52,6 +68,12 @@ public class RemindServlet extends HttpServlet {
         String action = Web.p(req, "action");
         if ("readAll".equals(action)) {
             RemindDao.markAllRead(Web.uid(req));
+        } else if ("resend".equals(action)) {
+            // PM-077 失败消息重发
+            RemindDao.resend(Web.p(req, "id"), Web.uid(req));
+            resp.sendRedirect(req.getContextPath() + "/remind?action=records&msg="
+                    + URLEncoder.encode("已重新发送", "UTF-8"));
+            return;
         }
         resp.sendRedirect(req.getContextPath() + "/remind?action=list");
     }

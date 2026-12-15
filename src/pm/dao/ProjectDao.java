@@ -33,6 +33,11 @@ public class ProjectDao {
 
     public static String buildWhere(String keyword, String status, String type, String priority,
                                     String uid, boolean all) {
+        return buildWhere(keyword, status, type, priority, "", uid, all);
+    }
+
+    public static String buildWhere(String keyword, String status, String type, String priority,
+                                    String tag, String uid, boolean all) {
         List<String> w = new ArrayList<String>();
         w.add("p.del_flag = 0");
         if (notBlank(keyword)) {
@@ -47,6 +52,12 @@ public class ProjectDao {
         }
         if (notBlank(priority) && priority.matches("[A-Z]{3,6}")) {
             w.add("p.priority = '" + priority + "'");
+        }
+        // PM-007 按标签筛选
+        if (notBlank(tag)) {
+            String t = Db.esc(tag);
+            w.add("exists(select 1 from pm_project_tag pt join pm_tag tg on tg.id=pt.tag_id"
+                    + " where pt.project_id=p.id and tg.name='" + t + "')");
         }
         return " where " + String.join(" and ", w) + scope(uid, all);
     }
@@ -71,16 +82,27 @@ public class ProjectDao {
     public static List<Map<String, String>> list(String keyword, String status, String type,
                                                  String priority, String sort,
                                                  int page, int size, String uid, boolean all) {
+        return list(keyword, status, type, priority, "", sort, page, size, uid, all);
+    }
+
+    public static List<Map<String, String>> list(String keyword, String status, String type,
+                                                 String priority, String tag, String sort,
+                                                 int page, int size, String uid, boolean all) {
         int offset = Math.max(0, (page - 1) * size);
-        String sql = BASE_SELECT + buildWhere(keyword, status, type, priority, uid, all)
+        String sql = BASE_SELECT + buildWhere(keyword, status, type, priority, tag, uid, all)
                 + orderBy(sort) + " limit " + offset + "," + size;
         return Db.query(sql);
     }
 
     public static long count(String keyword, String status, String type, String priority,
                              String uid, boolean all) {
+        return count(keyword, status, type, priority, "", uid, all);
+    }
+
+    public static long count(String keyword, String status, String type, String priority,
+                             String tag, String uid, boolean all) {
         return Db.queryLong("select count(*) from pm_project p"
-                + buildWhere(keyword, status, type, priority, uid, all));
+                + buildWhere(keyword, status, type, priority, tag, uid, all));
     }
 
     public static Map<String, String> get(String id) {

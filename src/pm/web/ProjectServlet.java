@@ -271,6 +271,7 @@ public class ProjectServlet extends HttpServlet {
         String type = Web.p(req, "projectType");
         String priority = Web.p(req, "priority");
         String sort = Web.p(req, "sort");
+        String tag = Web.p(req, "tag");
         int page = Math.max(1, Web.i(req, "page", 1));
         boolean all = Web.isAdmin(req);
         String uid = Web.uid(req);
@@ -286,8 +287,8 @@ public class ProjectServlet extends HttpServlet {
             page = 1;
             pages = 1;
         } else {
-            total = ProjectDao.count(keyword, status, type, priority, uid, all);
-            rows = ProjectDao.list(keyword, status, type, priority, sort, page, PAGE_SIZE, uid, all);
+            total = ProjectDao.count(keyword, status, type, priority, tag, uid, all);
+            rows = ProjectDao.list(keyword, status, type, priority, tag, sort, page, PAGE_SIZE, uid, all);
             pages = (int) Math.ceil(total / (double) PAGE_SIZE);
         }
 
@@ -303,6 +304,8 @@ public class ProjectServlet extends HttpServlet {
         req.setAttribute("fType", type);
         req.setAttribute("fPriority", priority);
         req.setAttribute("fSort", sort);
+        req.setAttribute("fTag", tag);
+        req.setAttribute("allTags", pm.dao.TagDao.listAll());
         req.getRequestDispatcher("/project/list.jsp").forward(req, resp);
     }
 
@@ -319,6 +322,7 @@ public class ProjectServlet extends HttpServlet {
         req.setAttribute("row", row);
         req.setAttribute("statusLogs", ProjectDao.statusLogs(id));
         req.setAttribute("nav", ProjectDao.neighbors(id, Web.uid(req), Web.isAdmin(req)));  // PM-012
+        req.setAttribute("projectTags", pm.dao.TagDao.byProject(id));                        // PM-007
         req.setAttribute("members", ProjectDao.members(id));
         req.setAttribute("tasks", pm.dao.Db.query(
                 "select t.id,t.title,t.status,t.progress,t.due_date,ifnull(u.user_name,'未分配') as assignee"
@@ -339,11 +343,12 @@ public class ProjectServlet extends HttpServlet {
         String type = Web.p(req, "projectType");
         String priority = Web.p(req, "priority");
         String sort = Web.p(req, "sort");
+        String tag = Web.p(req, "tag");
         String uid = Web.uid(req);
         boolean all = Web.isAdmin(req);
 
         List<Map<String, String>> rows =
-                ProjectDao.list(keyword, status, type, priority, sort, 1, 100000, uid, all);
+                ProjectDao.list(keyword, status, type, priority, tag, sort, 1, 100000, uid, all);
 
         HSSFWorkbook wb = new HSSFWorkbook();
         Sheet sheet = wb.createSheet("project");

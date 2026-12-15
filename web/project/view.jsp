@@ -19,6 +19,8 @@
     if (tasks == null) tasks = new ArrayList<Map<String, String>>();
     if (users == null) users = new ArrayList<Map<String, String>>();
     if (statusLogs == null) statusLogs = new ArrayList<Map<String, String>>();
+    List<Map<String, String>> projectTags = (List<Map<String, String>>) request.getAttribute("projectTags");
+    if (projectTags == null) projectTags = new ArrayList<Map<String, String>>();
     long weeklyCount = request.getAttribute("weeklyCount") == null ? 0 : (Long) request.getAttribute("weeklyCount");
     long fineTotal = request.getAttribute("fineTotal") == null ? 0 : (Long) request.getAttribute("fineTotal");
     String uid = (String) session.getAttribute("uid");
@@ -134,6 +136,41 @@
         </div>
     </form>
     <% } %>
+</div>
+
+<div class="card">
+    <h3>项目标签（<%= projectTags.size() %>）</h3>
+    <div class="flex" style="flex-wrap:wrap;gap:6px">
+        <% if (projectTags.isEmpty()) { %><span class="hint">还没有标签。</span><% } %>
+        <% for (Map<String, String> tg : projectTags) { %>
+        <span class="badge badge-borrowed" style="display:inline-flex;align-items:center;gap:4px">
+            <%= h(tg.get("name")) %>
+            <% if (can) { %>
+            <form method="post" action="<%= ctx %>/tag?action=remove" style="display:inline">
+                <input type="hidden" name="projectId" value="<%= row.get("id") %>">
+                <input type="hidden" name="tagId" value="<%= tg.get("id") %>">
+                <button class="btn btn-sm" type="submit" style="padding:0 4px;line-height:1">×</button>
+            </form>
+            <% } %>
+        </span>
+        <% } %>
+    </div>
+    <% if (can) { %>
+    <form class="flex mt" method="post" action="<%= ctx %>/tag?action=add">
+        <input type="hidden" name="projectId" value="<%= row.get("id") %>">
+        <div class="field grow">
+            <label>添加标签</label>
+            <input type="text" name="name" maxlength="30" placeholder="例如：重点项目 / 跨部门">
+        </div>
+        <div class="field" style="width:110px">
+            <label>&nbsp;</label>
+            <button class="btn btn-primary" type="submit">添加</button>
+        </div>
+    </form>
+    <% } %>
+    <div class="hint" style="margin-top:8px">
+        标签可在<a href="<%= ctx %>/tag?action=list">标签管理</a>中删除；删除标签只解除关联，不影响项目数据。
+    </div>
 </div>
 
 <div class="card">

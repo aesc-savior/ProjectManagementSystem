@@ -134,6 +134,7 @@
             <td><div class="progress"><i style="width:<%= prog %>%"></i></div><div class="hint"><%= prog %>%</div></td>
             <td class="nowrap"><%= h(r.get("due_date")) %></td>
             <td class="ops">
+                <a class="btn btn-sm" href="<%= ctx %>/timeline?taskId=<%= tid %>">时间线</a>
                 <% if (canEdit) { %>
                 <a class="btn btn-sm" href="<%= ctx %>/task?action=editForm&id=<%= tid %>">编辑</a>
                 <% } %>

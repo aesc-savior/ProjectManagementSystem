@@ -19,6 +19,7 @@
         <a class="btn" href="<%= ctx %>/remind?action=list">全部</a>
         <a class="btn" href="<%= ctx %>/remind?action=list&type=WEEKLY">周报</a>
         <a class="btn" href="<%= ctx %>/remind?action=list&type=MEETING">会议</a>
+        <a class="btn" href="<%= ctx %>/remind?action=records">消息记录</a>
         <a class="btn btn-primary" href="<%= ctx %>/remind?action=readAll">全部已读</a>
     </div>
 </div>

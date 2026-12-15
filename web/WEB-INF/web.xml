@@ -205,6 +205,26 @@
         <listener-class>pm.util.FineRemindJob</listener-class>
     </listener>
 
+    <!-- 项目标签（PM-007） -->
+    <servlet>
+        <servlet-name>tag</servlet-name>
+        <servlet-class>pm.web.TagServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>tag</servlet-name>
+        <url-pattern>/tag</url-pattern>
+    </servlet-mapping>
+
+    <!-- 任务进展时间线（PM-079） -->
+    <servlet>
+        <servlet-name>timeline</servlet-name>
+        <servlet-class>pm.web.TimelineServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>timeline</servlet-name>
+        <url-pattern>/timeline</url-pattern>
+    </servlet-mapping>
+
     <!-- 第三方 REST 接口 -->
     <servlet>
         <servlet-name>api</servlet-name>
