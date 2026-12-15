@@ -988,6 +988,7 @@ CREATE TABLE `pm_weekly` (
   `plan_text` varchar(2000) DEFAULT NULL,
   `issue_text` varchar(1000) DEFAULT NULL,
   `hours` decimal(6,1) NOT NULL DEFAULT '0.0',
+  `progress` decimal(5,2) DEFAULT NULL COMMENT '本周累计完成度(%)，0~100，由填报人（组长）提供',
   `status` varchar(16) NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT/SUBMITTED/REVIEWED/REJECTED',
   `review` varchar(500) DEFAULT NULL COMMENT '审核评语（退回时必填理由）',
   `score` int DEFAULT NULL,
