@@ -177,6 +177,7 @@
             <a class="<%= "home".equals(active) ? "active" : "" %>" href="<%= ctx %>/home/index.jsp">首页概览</a>
             <a class="<%= "project".equals(active) ? "active" : "" %>" href="<%= ctx %>/project?action=list">项目管理</a>
             <a class="<%= "task".equals(active) ? "active" : "" %>" href="<%= ctx %>/task?action=list">任务管理</a>
+            <a class="<%= "progress".equals(active) ? "active" : "" %>" href="<%= ctx %>/progress?action=overview">进度管理</a>
             <a class="<%= "weekly".equals(active) ? "active" : "" %>" href="<%= ctx %>/weekly?action=list">项目周报</a>
             <a class="<%= "doc".equals(active) ? "active" : "" %>" href="<%= ctx %>/doc?action=list">项目文档</a>
             <a class="<%= "notice".equals(active) ? "active" : "" %>" href="<%= ctx %>/notice?action=list">通知公告</a>

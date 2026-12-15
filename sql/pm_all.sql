@@ -758,6 +758,9 @@ CREATE TABLE `pm_task` (
   `pause_time` datetime DEFAULT NULL COMMENT '暂停时间',
   `resume_time` datetime DEFAULT NULL COMMENT '恢复时间',
   `pause_status` varchar(16) DEFAULT NULL COMMENT '暂停前状态',
+  `actual_start_date` date DEFAULT NULL COMMENT '实际开始',
+  `actual_end_date` date DEFAULT NULL COMMENT '实际完成',
+  `deviation_reason` varchar(500) DEFAULT NULL COMMENT '进度/工时偏差原因',
   PRIMARY KEY (`id`),
   KEY `idx_project` (`project_id`),
   KEY `idx_parent` (`parent_id`),
@@ -1008,7 +1011,7 @@ CREATE TABLE `pm_weekly` (
 
 LOCK TABLES `pm_weekly` WRITE;
 /*!40000 ALTER TABLE `pm_weekly` DISABLE KEYS */;
-INSERT INTO `pm_weekly` VALUES (1,1,3,'2026-W45','完成首页视觉稿与 3 个产品页切图；组件库完成按钮与表单。','完成案例页与组件库剩余组件。','设计稿变更两次，进度略延后。',38.0,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 17:30:00',NULL,'2026-12-13 14:22:41'),(2,1,3,'2026-W46','完成首页改版与联调','推进上线','等接口',40.0,'DRAFT',NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,'2026-12-13 14:22:41'),(3,1,2,'2026-W46','后端接口完成项目与任务模块。','完成周报与文档接口。','测试环境数据库不稳定。',36.0,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-13 18:05:00',NULL,'2026-12-13 14:22:41'),(4,2,3,'2026-W45','土建完成 50%，配电进场。','完成机柜到货验收。','物业施工时间受限。',42.0,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 16:40:00',NULL,'2026-12-13 14:22:41');
+INSERT INTO `pm_weekly` VALUES (1,1,3,'2026-W45','完成首页视觉稿与 3 个产品页切图；组件库完成按钮与表单。','完成案例页与组件库剩余组件。','设计稿变更两次，进度略延后。',38.0,NULL,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 17:30:00',NULL,'2026-12-13 14:22:41'),(2,1,3,'2026-W46','完成首页改版与联调','推进上线','等接口',40.0,NULL,'DRAFT',NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,'2026-12-13 14:22:41'),(3,1,2,'2026-W46','后端接口完成项目与任务模块。','完成周报与文档接口。','测试环境数据库不稳定。',36.0,NULL,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-13 18:05:00',NULL,'2026-12-13 14:22:41'),(4,2,3,'2026-W45','土建完成 50%，配电进场。','完成机柜到货验收。','物业施工时间受限。',42.0,NULL,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 16:40:00',NULL,'2026-12-13 14:22:41');
 /*!40000 ALTER TABLE `pm_weekly` ENABLE KEYS */;
 UNLOCK TABLES;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
