@@ -1,0 +1,35 @@
+<view class="page">
+  <!-- 搜索：按名称 / 说明 / 标签模糊匹配，权限过滤在后端 -->
+  <view class="search">
+    <input class="search-input" value="{{inputValue}}" bindinput="onInput" bindconfirm="onSearch"
+           placeholder="搜索文档名称 / 说明 / 标签" confirm-type="search" />
+    <view class="search-btn" bindtap="onSearch">搜索</view>
+    <view class="search-clear" wx:if="{{keyword}}" bindtap="onClear">清除</view>
+  </view>
+
+  <block wx:if="{{loaded && !list.length}}">
+    <mp-empty text="{{error ? '加载失败' : (keyword ? '没有匹配的文档' : '暂无可查看的文档')}}"
+              sub="{{error}}" action="{{error ? '重试' : ''}}" bind:action="resetList" />
+  </block>
+
+  <view class="item" wx:for="{{list}}" wx:key="id" data-id="{{item.id}}" bindtap="toDetail">
+    <view class="item-top">
+      <view class="item-title">
+        <text class="ext">{{item.extText}}</text>{{item.name}}
+      </view>
+      <text class="ver" wx:if="{{item.versionText}}">{{item.versionText}}</text>
+    </view>
+    <view class="item-meta">
+      <text>{{item.projectName}}</text>
+      <text>{{item.uploader}}</text>
+      <text>{{item.sizeText}}</text>
+      <text>{{item.timeText}}</text>
+    </view>
+    <view class="item-foot">
+      <text class="vis">{{item.visText}}</text>
+      <text class="more">查看 / 下载 ›</text>
+    </view>
+  </view>
+
+  <mp-loadmore loading="{{loading}}" hasMore="{{hasMore}}" total="{{total}}" />
+</view>

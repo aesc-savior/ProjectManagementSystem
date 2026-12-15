@@ -111,10 +111,15 @@
         <url-pattern>/doc</url-pattern>
     </servlet-mapping>
 
-    <!-- 公告 -->
+    <!-- 公告（含附件上传，multipart 配置） -->
     <servlet>
         <servlet-name>notice</servlet-name>
         <servlet-class>pm.web.NoticeServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>10485760</max-file-size>
+            <max-request-size>11534336</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
     </servlet>
     <servlet-mapping>
         <servlet-name>notice</servlet-name>
@@ -165,10 +170,15 @@
         <url-pattern>/stat</url-pattern>
     </servlet-mapping>
 
-    <!-- 用户管理 -->
+    <!-- 用户管理（含 PM-099 批量导入，multipart 配置） -->
     <servlet>
         <servlet-name>user</servlet-name>
         <servlet-class>pm.web.UserServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>5242880</max-file-size>
+            <max-request-size>6291456</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
     </servlet>
     <servlet-mapping>
         <servlet-name>user</servlet-name>
@@ -203,6 +213,10 @@
     <!-- 罚款逾期未缴提醒（每天 09:00，逾期 7 天以上） -->
     <listener>
         <listener-class>pm.util.FineRemindJob</listener-class>
+    </listener>
+
+    <listener>
+        <listener-class>pm.util.TaskDueRemindJob</listener-class>
     </listener>
 
     <!-- 项目标签（PM-007） -->

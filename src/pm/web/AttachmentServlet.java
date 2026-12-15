@@ -1,9 +1,6 @@
 package pm.web;
 
-import pm.dao.DiscussionDao;
-import pm.dao.ProjectDao;
-import pm.dao.TaskCommentDao;
-import pm.dao.TaskDao;
+import pm.dao.*;
 import pm.util.UploadUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -27,7 +24,39 @@ public class AttachmentServlet extends HttpServlet {
         String action = Web.p(req, "action");
         String id = Web.p(req, "id");
         Map<String, String> row = null;
-
+        if ("taskLink".equals(action)) {
+            Map<String, String> link = TaskLinkDao.get(id);
+            if (link == null || !"ATTACHMENT".equals(link.get("link_type"))) {
+                resp.sendError(404);
+                return;
+            }
+            Map<String, String> task = TaskDao.get(link.get("task_id"), Web.uid(req));
+            if (task == null) {
+                resp.sendError(403);
+                return;
+            }
+            String baseDir = pm.util.Conf.get("pm.upload.dir", "PM_UPLOAD_DIR",
+                    System.getProperty("java.io.tmpdir") + java.io.File.separator + "pm-upload");
+            java.io.File file = new java.io.File(baseDir, link.get("url"));
+            if (!file.isFile()) {
+                resp.sendError(404);
+                return;
+            }
+            resp.setContentType("application/octet-stream");
+            resp.setHeader("Content-Disposition",
+                    "attachment; filename*=UTF-8''" + java.net.URLEncoder.encode(
+                            link.get("title"), "UTF-8").replace("+", "%20"));
+            resp.setContentLengthLong(file.length());
+            java.io.InputStream in = new java.io.FileInputStream(file);
+            java.io.OutputStream out = resp.getOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            in.close();
+            return;
+        }
         if ("taskComment".equals(action)) {
             row = TaskCommentDao.get(id);
             if (row != null && !canViewTask(req, row.get("task_id"))) {

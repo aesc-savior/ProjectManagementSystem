@@ -1,0 +1,35 @@
+<view class="page" wx:if="{{doc}}">
+  <view class="hero">
+    <view class="hero-ext">{{doc.extText}}</view>
+    <view class="hero-name" bindtap="onCopyName">{{doc.name}}</view>
+    <view class="hero-sub">{{doc.sizeText}} · {{doc.versionText || ('V' + doc.version)}}</view>
+  </view>
+
+  <view class="card">
+    <view class="row"><text class="k">所属项目</text><text class="v brand-text" bindtap="toProject">{{doc.projectName}} ›</text></view>
+    <view class="row"><text class="k">上传人</text><text class="v">{{doc.uploader}}</text></view>
+    <view class="row"><text class="k">上传时间</text><text class="v">{{doc.timeText}}</text></view>
+    <view class="row"><text class="k">可见范围</text><text class="v">{{doc.visText}}</text></view>
+    <view class="row" wx:if="{{doc.tags}}"><text class="k">标签</text><text class="v">{{doc.tags}}</text></view>
+  </view>
+
+  <view class="card" wx:if="{{doc.description}}">
+    <view class="card-title">文档说明</view>
+    <view class="reason">{{doc.description}}</view>
+  </view>
+
+  <view class="footer-space"></view>
+  <view class="footer-bar">
+    <view class="btn btn-primary {{downloading ? 'disabled' : ''}}" bindtap="onDownload">
+      {{downloading ? '下载中…' : '下载并打开'}}
+    </view>
+  </view>
+</view>
+
+<view class="page" wx:elif="{{loading}}">
+  <mp-empty text="正在加载…" />
+</view>
+
+<view class="page" wx:else>
+  <mp-empty text="加载失败" sub="{{error}}" action="重试" bind:action="load" />
+</view>
