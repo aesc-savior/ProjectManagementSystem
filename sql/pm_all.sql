@@ -1029,5 +1029,43 @@ UNLOCK TABLES;
 ALTER TABLE `pm_log`
     ADD COLUMN `result` VARCHAR(16) NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS/FAILED';
 
+CREATE TABLE IF NOT EXISTS `pm_milestone` (
+                                              `id` bigint NOT NULL AUTO_INCREMENT,
+                                              `project_id` bigint NOT NULL,
+                                              `name` varchar(255) NOT NULL COMMENT '里程碑名称',
+    `description` varchar(2000) DEFAULT NULL,
+    `acceptance` varchar(2000) DEFAULT NULL COMMENT '验收标准',
+    `due_date` date DEFAULT NULL COMMENT '计划完成日期',
+    `actual_date` date DEFAULT NULL COMMENT '实际完成日期',
+    `status` varchar(16) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/REACHED/MISSED',
+    `owner_id` bigint DEFAULT NULL,
+    `warn_days` int NOT NULL DEFAULT '3' COMMENT '提前预警天数',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` datetime DEFAULT NULL,
+    `creator` varchar(64) DEFAULT NULL,
+    `del_flag` tinyint NOT NULL DEFAULT '0',
+    PRIMARY KEY (`id`),
+    KEY `idx_milestone_project` (`project_id`,`due_date`),
+    KEY `idx_milestone_status` (`status`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='项目里程碑';
+
+CREATE TABLE IF NOT EXISTS `pm_worklog` (
+                                            `id` bigint NOT NULL AUTO_INCREMENT,
+                                            `project_id` bigint NOT NULL,
+                                            `task_id` bigint NOT NULL,
+                                            `user_id` bigint NOT NULL,
+                                            `user_name` varchar(64) DEFAULT NULL,
+    `work_date` date NOT NULL,
+    `hours` decimal(5,1) NOT NULL DEFAULT '0.0',
+    `content` varchar(1000) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` datetime DEFAULT NULL,
+    `del_flag` tinyint NOT NULL DEFAULT '0',
+    PRIMARY KEY (`id`),
+    KEY `idx_worklog_task` (`task_id`,`work_date`),
+    KEY `idx_worklog_project` (`project_id`,`work_date`),
+    KEY `idx_worklog_user` (`user_id`,`work_date`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='任务工时记录';
+
 SET FOREIGN_KEY_CHECKS = 1;
 

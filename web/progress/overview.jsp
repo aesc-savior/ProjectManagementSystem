@@ -45,6 +45,11 @@
       <% } %>
     </div>
   </div>
+  <div class="flex">
+    <a class="btn" href="<%= ctx %>/progress?action=milestones&projectId=<%= h(projectId) %>">里程碑</a>
+    <a class="btn" href="<%= ctx %>/progress?action=worklogs&projectId=<%= h(projectId) %>">工时统计</a>
+    <a class="btn" href="<%= ctx %>/progress?action=gantt&projectId=<%= h(projectId) %>">甘特图</a>
+  </div>
 </div>
 
 <div class="card">
