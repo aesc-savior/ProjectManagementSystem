@@ -1,5 +1,6 @@
 package pm.dao;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -103,5 +104,59 @@ public class LogDao {
         if ("EXPORT".equals(action)) return "导出";
         if ("IMPORT".equals(action)) return "导入";
         return action == null ? "" : action;
+    }
+
+    // ---------------- 日志统计（按时间范围 + 操作人，忽略动作/结果筛选） ----------------
+
+    // 汇总：总数、失败、登录失败、登录、退出、涉及账号数
+    public static Map<String, String> summary(String from, String to, String user) {
+        Map<String, String> row = Db.queryOne("select count(*) as total,"
+                + " sum(case when result='FAILED' then 1 else 0 end) as failed,"
+                + " sum(case when action='LOGIN_FAIL' then 1 else 0 end) as login_fail,"
+                + " sum(case when action='LOGIN' then 1 else 0 end) as login,"
+                + " sum(case when action='LOGOUT' then 1 else 0 end) as logout,"
+                + " count(distinct user_id) as users"
+                + " from pm_log" + buildWhere("", "", user, "", from, to));
+        if (row == null) {
+            row = new HashMap<String, String>();
+        }
+        if (row.get("total") == null) row.put("total", "0");
+        if (row.get("failed") == null) row.put("failed", "0");
+        if (row.get("login_fail") == null) row.put("login_fail", "0");
+        if (row.get("login") == null) row.put("login", "0");
+        if (row.get("logout") == null) row.put("logout", "0");
+        if (row.get("users") == null) row.put("users", "0");
+        return row;
+    }
+
+    // 按动作统计：次数 + 其中失败次数
+    public static List<Map<String, String>> byAction(String from, String to, String user) {
+        return Db.query("select action, count(*) as cnt,"
+                + " sum(case when result='FAILED' then 1 else 0 end) as failed"
+                + " from pm_log" + buildWhere("", "", user, "", from, to)
+                + " group by action order by cnt desc, action");
+    }
+
+    // 按结果统计
+    public static List<Map<String, String>> byResult(String from, String to, String user) {
+        return Db.query("select result, count(*) as cnt from pm_log"
+                + buildWhere("", "", user, "", from, to) + " group by result");
+    }
+
+    // 按天统计最近 14 天（按天升序返回，方便画趋势）
+    public static List<Map<String, String>> byDay(String from, String to, String user) {
+        return Db.query("select d, cnt, failed from ("
+                + " select date(create_time) as d, count(*) as cnt,"
+                + " sum(case when result='FAILED' then 1 else 0 end) as failed"
+                + " from pm_log" + buildWhere("", "", user, "", from, to)
+                + " group by date(create_time) order by d desc limit 14) t order by d");
+    }
+
+    // 操作次数 Top10：次数 + 其中登录失败次数
+    public static List<Map<String, String>> byUser(String from, String to) {
+        return Db.query("select user_name, count(*) as cnt,"
+                + " sum(case when action='LOGIN_FAIL' then 1 else 0 end) as login_fail"
+                + " from pm_log" + buildWhere("", "", "", "", from, to)
+                + " and user_name<>'' group by user_name order by cnt desc, user_name limit 10");
     }
 }
