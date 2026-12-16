@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.Part;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -24,11 +25,21 @@ import java.io.PrintWriter;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
+
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
 //上传的文档最大200MB
 @MultipartConfig(fileSizeThreshold = 1024 * 1024, maxFileSize = 200L * 1024 * 1024, maxRequestSize = 210L * 1024 * 1024)
 public class DocServlet extends HttpServlet {
@@ -427,6 +438,14 @@ public class DocServlet extends HttpServlet {
                 }
                 xls.close();
 
+            } else if ("xlsx".equals(ext)) {
+                //xlsx不用POI用JDK的ZipInputStream+javax.xml解析
+                previewXlsx(file, out);
+
+            } else if ("docx".equals(ext)) {
+                //docx也不用POI，只取文字
+                previewDocx(file, out);
+
             } else if ("csv".equals(ext)) {
                 java.io.FileInputStream fileInput = new java.io.FileInputStream(file);
                 byte[] fileBytes = new byte[fileInput.available()];
@@ -464,7 +483,268 @@ public class DocServlet extends HttpServlet {
         out.println("</div></body></html>");
         out.flush();
     }
-
+    //读取xlsx或docx中的一个XML文件为字节数组(方便预览。xlsx和docx本质都是内含XML文件的zip)
+    private byte[] readZipEntry(File file, String entryName) throws IOException {
+        ZipInputStream zis = new ZipInputStream(new FileInputStream(file), Charset.forName("UTF-8"));//把数据当zip按字节逐个读取
+        try {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {//遍历zip内所有文件
+                if (entryName.equals(entry.getName())) {
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];//最多读8KB的内存容器
+                    int len;//实际长度
+                    while ((len = zis.read(buf)) != -1) bos.write(buf, 0, len);//循环从当前条目读字节，读到-1表示当前条目结束；把读到的有效部分写进bos
+                    return bos.toByteArray();//取出(byte[])
+                }
+                zis.closeEntry();
+            }
+        } finally {
+            zis.close();
+        }
+        return null;
+    }
+    //XML字节解析为DOM树方便解析时取节点
+    private Document parseXml(byte[] bytes) throws Exception {
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setNamespaceAware(true);//去除标签前缀直接找文件本名
+        DocumentBuilder db = dbf.newDocumentBuilder();
+        return db.parse(new ByteArrayInputStream(bytes));//db.parse解析成Document返回
+    }
+    //取父元素的所有下一代子元素（按本名匹配忽略标签前缀），用于docx的表格
+    private List<Element> childElements(Element parent, String localName) {
+        List<Element> result = new ArrayList<Element>();
+        if (parent == null) return result;
+        NodeList children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {//遍历所有子节点
+            Node n = children.item(i);
+            if (n.getNodeType() == Node.ELEMENT_NODE) {//不处理文本和标签
+                Element e = (Element) n;
+                String ln = e.getLocalName();
+                if (ln == null) ln = e.getNodeName();
+                if (ln.endsWith(":" + localName) || ln.equals(localName)) {//如果本名确实一致，是下一代的子元素
+                    result.add(e);
+                }
+            }
+        }
+        return result;
+    }
+    //取元素的第一个下一代子元素（按本名匹配），用于xlsx单元格
+    private Element firstChildElement(Element parent, String localName) {
+        List<Element> list = childElements(parent, localName);
+        if (list.isEmpty()) {
+            return null;
+        }
+        return list.get(0);
+    }
+    //HTML转义防止特殊字符出错
+    private String escHtml(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&': sb.append("&amp;"); break;
+                case '<': sb.append("&lt;"); break;
+                case '>': sb.append("&gt;"); break;
+                case '"': sb.append("&quot;"); break;
+                default: sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+    //解析xlsx：sheet名+sharedStrings+单元格，输出为HTML表格
+    private void previewXlsx(File file, PrintWriter out) throws Exception {
+        //读可能存在的共享字符串sharedStrings
+        List<String> sharedStrings = new ArrayList<String>();//字符串表
+        byte[] ssBytes = readZipEntry(file, "xl/sharedStrings.xml");//xlsx里可能存在的共享字符串文件
+        if (ssBytes != null) {//转化为DOM树
+            Document ssDoc = parseXml(ssBytes);
+            NodeList sis = ssDoc.getElementsByTagNameNS("*", "si");//共享字符串一般为<si>标签
+            for (int i = 0; i < sis.getLength(); i++) {//逐个si获取处理
+                Element si = (Element) sis.item(i);
+                //一个si下可能有多段文本，全拼起来
+                NodeList ts = si.getElementsByTagNameNS("*", "t");
+                StringBuilder sb = new StringBuilder();
+                for (int j = 0; j < ts.getLength(); j++) {
+                    sb.append(ts.item(j).getTextContent());
+                }
+                sharedStrings.add(sb.toString());//按下标顺序存入
+            }
+        }
+        //读workbook.xml拿sheet列表（名字+id，name+r:id）
+        byte[] wbBytes = readZipEntry(file, "xl/workbook.xml");
+        Document wbDoc = parseXml(wbBytes);
+        NodeList sheetNodes = wbDoc.getElementsByTagNameNS("*", "sheet");
+//id与页名(文件路径)对应
+        Map<String, String> relMap = new HashMap<String, String>();
+        byte[] relBytes = readZipEntry(file, "xl/_rels/workbook.xml.rels");
+        if (relBytes != null) {
+            Document relDoc = parseXml(relBytes);
+            NodeList rels = relDoc.getElementsByTagNameNS("*", "Relationship");
+            for (int i = 0; i < rels.getLength(); i++) {
+                Element rel = (Element) rels.item(i);
+                String id = rel.getAttribute("Id");
+                String target = rel.getAttribute("Target");
+                if (id != null && target != null) {
+                    String t = target;
+                    if (t.startsWith("/")) t = t.substring(1);
+                    if (!t.startsWith("xl/")) t = "xl/" + t;
+                    relMap.put(id, t);
+                }
+            }
+        }
+        //遍历每个<sheet>标签(每页)取表格
+        for (int s = 0; s < sheetNodes.getLength(); s++) {
+            Element sheet = (Element) sheetNodes.item(s);
+            String sheetName = sheet.getAttribute("name");
+            String rid = null;
+            for (int a = 0; a < sheet.getAttributes().getLength(); a++) {
+                Node attr = sheet.getAttributes().item(a);
+                String an = attr.getNodeName();
+                if (an != null && (an.equals("r:id") || an.endsWith(":id"))) {
+                    rid = attr.getNodeValue();
+                    break;
+                }
+            }
+            String sheetPath = null;
+            if (rid != null) {
+                sheetPath = relMap.get(rid);
+            }
+            if (sheetPath == null) {
+                sheetPath = "xl/worksheets/sheet" + (s + 1) + ".xml";
+            }
+            byte[] sheetBytes = readZipEntry(file, sheetPath);
+            out.println("<h3 style='margin-top:20px; color:#333;'>" + escHtml(sheetName) + "</h3>");//页名作为标题
+            if (sheetBytes == null) {
+                out.println("<div class='empty'>该页数据表无数据" + escHtml(sheetPath) + "</div>");
+                continue;
+            }
+            Document shDoc = parseXml(sheetBytes);
+            NodeList rowNodes = shDoc.getElementsByTagNameNS("*", "row");//页内的每一行
+            out.println("<table border='1' cellspacing='0' cellpadding='6' style='border-collapse: collapse; width:100%; text-align:left;'>");
+            for (int r = 0; r < rowNodes.getLength(); r++) {//遍历每一行
+                Element row = (Element) rowNodes.item(r);
+                out.println("<tr>");
+                NodeList cells = row.getChildNodes();
+                int colIndex = 0;
+                for (int c = 0; c < cells.getLength(); c++) {//遍历每个单元格每一项
+                    Node cn = cells.item(c);
+                    if (cn.getNodeType() != Node.ELEMENT_NODE) continue;
+                    Element cell = (Element) cn;
+                    String ln = cell.getLocalName();
+                    if (ln == null) ln = cell.getNodeName();
+                    if (!(ln.equals("c") || ln.endsWith(":c"))) continue;
+                    //处理列时为缺失列补空单元格
+                    String ref = cell.getAttribute("r");
+                    int targetCol = colIndex;
+                    if (ref != null && ref.length() > 0) {
+                        int ci = 0;
+                        for (int k = 0; k < ref.length(); k++) {//把单元格上标记位置的属性转成列号
+                            char ch = ref.charAt(k);
+                            if (ch >= 'A' && ch <= 'Z') ci = ci * 26 + (ch - 'A' + 1);
+                            else if (ch >= 'a' && ch <= 'z') ci = ci * 26 + (ch - 'a' + 1);
+                            else break;
+                        }
+                        targetCol = ci - 1;
+                    }
+                    while (colIndex < targetCol) {//补空单元格占位
+                        out.println("<td></td>");
+                        colIndex++;
+                    }
+                    String t = cell.getAttribute("t");//t是cell的值的类型：t="s"：值是共享字符串下标；t="inlineStr"：值在<is><t>里；t="str"：公式算出的字符串；t="b"：布尔值；t="e"；错误；没有t属性默认为数字
+                    String value = "";
+                    if ("inlineStr".equals(t)) {
+                        Element is = firstChildElement(cell, "is");//直接取
+                        if (is != null) {
+                            NodeList ts = is.getElementsByTagNameNS("*", "t");
+                            StringBuilder sb = new StringBuilder();
+                            for (int j = 0; j < ts.getLength(); j++) sb.append(ts.item(j).getTextContent());
+                            value = sb.toString();
+                        }
+                    } else if ("s".equals(t)) {//按下标找共享字符串取
+                        Element v = firstChildElement(cell, "v");
+                        if (v != null) {
+                            try {
+                                int idx = Integer.parseInt(v.getTextContent().trim());
+                                if (idx >= 0 && idx < sharedStrings.size()) value = sharedStrings.get(idx);
+                            } catch (Exception ignore) {}
+                        }
+                    } else if ("str".equals(t) || "b".equals(t) || "e".equals(t)) {
+                        Element v = firstChildElement(cell, "v");
+                        if (v != null) value = v.getTextContent();
+                    } else {
+                        Element v = firstChildElement(cell, "v");
+                        if (v != null) value = v.getTextContent();
+                        else {
+                            Element is = firstChildElement(cell, "is");
+                            if (is != null) value = is.getTextContent();
+                        }
+                    }
+                    if (r == 0) out.println("<th style='background:#eee;'>" + escHtml(value) + "</th>");//r==0，第一个<row>，第一行表头
+                    else out.println("<td>" + escHtml(value) + "</td>");
+                    colIndex++;
+                }
+                out.println("</tr>");//结束遍历单元格输出，结束一行
+            }
+            out.println("</table>");//结束整个表
+        }
+    }//结束所有sheet页
+    //解析docx：只取文字，但可能有段落也可能有表格
+    private void previewDocx(File file, PrintWriter out) throws Exception {
+        byte[] docBytes = readZipEntry(file, "word/document.xml");
+        if (docBytes == null) {
+            return;
+        }
+        Document doc = parseXml(docBytes);
+        Element body = null;
+        NodeList bodies = doc.getElementsByTagNameNS("*", "body");//找到正文<w:body>标签
+        if (bodies.getLength() > 0) body = (Element) bodies.item(0);
+        if (body == null) {
+            out.println("<div class='empty'>docx 内容为空</div>");
+            return;
+        }
+        //遍历body的子元素：<w:p>段落与<w:tbl>表格，跳过文本/注释，拿本名
+        NodeList children = body.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node n = children.item(i);
+            if (n.getNodeType() != Node.ELEMENT_NODE) continue;
+            Element e = (Element) n;
+            String ln = e.getLocalName();
+            if (ln == null) ln = e.getNodeName();
+            if (ln.equals("p") || ln.endsWith(":p")) {
+                String text = docxParagraphText(e);
+                out.println("<p style='line-height:1.6;'>" + escHtml(text) + "</p>");
+            } else if (ln.equals("tbl") || ln.endsWith(":tbl")) {
+                //表格开始
+                out.println("<table border='1' cellspacing='0' cellpadding='6' style='border-collapse: collapse; width:100%; text-align:left;'>");
+                List<Element> trs = childElements(e, "tr");//拿表格的行元素,标签<w:tr>
+                for (int r = 0; r < trs.size(); r++) {//遍历每一行
+                    out.println("<tr>");
+                    List<Element> tcs = childElements(trs.get(r), "tc");//拿行内单元格<w:tc>
+                    for (int c = 0; c < tcs.size(); c++) {//遍历单元格
+                        StringBuilder cellText = new StringBuilder();
+                        List<Element> ps = childElements(tcs.get(c), "p");//单元格内段落<w:p>
+                        for (int p = 0; p < ps.size(); p++) {
+                            if (p > 0) cellText.append("\n");
+                            cellText.append(docxParagraphText(ps.get(p)));
+                        }
+                        out.println("<td>" + escHtml(cellText.toString()) + "</td>");
+                    }
+                    out.println("</tr>");
+                }
+                out.println("</table>");
+            }
+        }
+    }
+    //递归找这个段落里所有<w:t>逐个取文本拼起来
+    private String docxParagraphText(Element p) {
+        StringBuilder sb = new StringBuilder();
+        NodeList ts = p.getElementsByTagNameNS("*", "t");
+        for (int i = 0; i < ts.getLength(); i++) {
+            sb.append(ts.item(i).getTextContent());
+        }
+        return sb.toString();
+    }
     //判断是否为系统管理员/上传者/项目经理/公开文档/是项目成员可见文档的项目成员/是被指定可见的成员
     private boolean canAccess(Map<String, String> d, HttpServletRequest req) {
         String visibility = d.get("visibility");//PUBLIC 公开、PROJECT 项目成员、PRIVATE 指定人员

@@ -1,5 +1,6 @@
 package pm.dao;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -165,5 +166,101 @@ public class StatDao {
         String sql = "select ifnull(sum(estimate_hours),0) as est, ifnull(sum(actual_hours),0) as act " +
                 "from pm_task where del_flag=0 and assignee_id=" + Db.esc(uid);
         return Db.queryOne(sql);
+    }
+    //保存统计快照记录
+    public static void addSnapshot(String name, String fileName, String filePath, String data, String uid) {
+        Db.update("insert into pm_stat_snapshot(name, file_name, file_path, snapshot_data, user_id, create_time) values(" +
+                "'" + Db.esc(name) + "'," +
+                "'" + Db.esc(fileName) + "'," +
+                "'" + Db.esc(filePath) + "'," +
+                "'" + Db.esc(data) + "'," +
+                Db.esc(uid) + ",'" + Db.now() + "')");
+    }
+    //查当前用户的快照列表
+    public static List<Map<String, String>> listSnapshots(String uid) {
+        return Db.query("select id, name, file_name, create_time from pm_stat_snapshot " +
+                "where del_flag=0 and user_id=" + Db.esc(uid) + " order by id desc");
+    }
+    //获取单个快照
+    public static Map<String, String> getSnapshot(String id, String uid) {
+        if (!Db.isId(id)) {
+            return null;
+        }
+        return Db.queryOne("select id, name, file_name, file_path, snapshot_data from pm_stat_snapshot " +
+                "where id=" + id + " and user_id=" + Db.esc(uid) + " and del_flag=0");
+    }
+    //删除快照记录
+    public static void deleteSnapshot(String id, String uid) {
+        if (!Db.isId(id)) {
+            return;
+        }
+        Db.update("update pm_stat_snapshot set del_flag=1 where id=" + id + " and user_id=" + Db.esc(uid));
+    }
+    //快照修改名称
+    public static void renameSnapshot(String id, String newName, String uid) {
+        if (!Db.isId(id)) {
+            return;
+        }
+        Db.update("update pm_stat_snapshot set name='" + Db.esc(newName) + "' " +
+                "where id=" + id + " and user_id=" + Db.esc(uid));
+    }
+    //本人备忘录列表
+    public static List<Map<String, String>> listMemos(String uid) {
+        return Db.query("select id, title, create_time from pm_memo " +
+                "where del_flag=0 and user_id=" + Db.esc(uid) + " order by id desc");
+    }
+    //获取个人单条备忘录内容
+    public static Map<String, String> getMemo(String id, String uid) {
+        if (!Db.isId(id)) {
+            return null;
+        }
+        return Db.queryOne("select id, title, content, create_time from pm_memo " +
+                "where id=" + id + " and user_id=" + Db.esc(uid) + " and del_flag=0");
+    }
+    //新建备忘录
+    public static void addMemo(String uid, String title, String content) {
+        Db.update("insert into pm_memo(user_id, title, content, create_time) values(" +
+                Db.esc(uid) + ",'" + Db.esc(title) + "','" + Db.esc(content) + "','" + Db.now() + "')");
+    }
+    //删除备忘录记录
+    public static void deleteMemo(String id) {
+        if (!Db.isId(id)) {
+            return;
+        }
+        Db.update("update pm_memo set del_flag=1 where id=" + id);
+    }
+    //团队留言列表
+    public static List<Map<String, String>> listTeamMessages(String projectId) {
+        List<Map<String, String>> empty = new ArrayList<Map<String, String>>();
+        if (!Db.isId(projectId)) {
+            return empty;
+        }
+        return Db.query("select m.id, m.title, m.create_time, u.user_name " +
+                "from pm_team_message m left join pm_user u on u.id=m.user_id " +
+                "where m.del_flag=0 and m.project_id=" + projectId + " order by m.id desc");
+    }
+    //获取团队留言内容
+    public static Map<String, String> getTeamMessage(String id) {
+        if (!Db.isId(id)) {
+            return null;
+        }
+        return Db.queryOne("select m.id, m.title, m.content, m.create_time, m.user_id, u.user_name " +
+                "from pm_team_message m left join pm_user u on u.id=m.user_id " +
+                "where m.id=" + id + " and m.del_flag=0");
+    }
+    //新建团队留言
+    public static void addTeamMessage(String projectId, String uid, String title, String content) {
+        if (!Db.isId(projectId)) {
+            return;
+        }
+        Db.update("insert into pm_team_message(project_id, user_id, title, content, create_time) values(" +
+                projectId + "," + Db.esc(uid) + ",'" + Db.esc(title) + "','" + Db.esc(content) + "','" + Db.now() + "')");
+    }
+    //删除团队留言记录
+    public static void deleteTeamMessage(String id) {
+        if (!Db.isId(id)) {
+            return;
+        }
+        Db.update("update pm_team_message set del_flag=1 where id=" + id);
     }
 }

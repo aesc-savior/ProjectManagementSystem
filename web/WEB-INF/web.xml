@@ -52,6 +52,16 @@
         <url-pattern>/task</url-pattern>
     </servlet-mapping>
 
+    <!-- 进度管理 -->
+    <servlet>
+        <servlet-name>progress</servlet-name>
+        <servlet-class>pm.web.ProgressServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>progress</servlet-name>
+        <url-pattern>/progress</url-pattern>
+    </servlet-mapping>
+
     <!-- 待办事项（PM-078） -->
     <servlet>
         <servlet-name>todo</servlet-name>

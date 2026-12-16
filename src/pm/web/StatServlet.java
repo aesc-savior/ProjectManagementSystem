@@ -7,19 +7,27 @@ import pm.dao.ProjectDao;
 import pm.dao.TaskDao;
 import pm.dao.WeeklyDao;
 import pm.dao.StatDao;
+import pm.util.Conf;
 import pm.util.XlsxUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 public class StatServlet extends HttpServlet {
     @Override
@@ -93,51 +101,8 @@ public class StatServlet extends HttpServlet {
             //统计报表首页
             if ("all".equals(type)) {
                 reportName = "统计报表";
-                headers.add("指标名称");
-                headers.add("数值");
-                long projectTotal = ProjectDao.countAll(uid, all);
-                long taskTotal = StatDao.countMyTasks(uid);
-                long taskDone = StatDao.countMyDoneTasks(uid);
-//    public static Map<String, String> sumBudget(String uid, boolean all) {
-//        return Db.queryOne("select ifnull(sum(p.budget),0) as total from pm_project p"
-//                + " where p.del_flag=0" + scope(uid, all));
-                //统计报表首页8个卡片里展现的数据
-                List<String> r1 = new ArrayList<String>();//表格内容第一行
-                r1.add("项目总数");//数据名
-                r1.add(String.valueOf(projectTotal));//数据值
-                rows.add(r1);//整行存起来准备输出
-                List<String> r2 = new ArrayList<String>();
-                r2.add("预算总额");
-                r2.add(sumBudgetStr(uid, all));
-                rows.add(r2);
-                List<String> r3 = new ArrayList<String>();
-                r3.add("任务总数");
-                r3.add(String.valueOf(taskTotal));
-                rows.add(r3);
-                List<String> r4 = new ArrayList<String>();
-                r4.add("已完成任务数");
-                r4.add(String.valueOf(taskDone));
-                rows.add(r4);
-                List<String> r5 = new ArrayList<String>();
-                r5.add("待审批申请数");
-                r5.add(String.valueOf(ApprovalDao.countPending(uid, all)));
-                rows.add(r5);
-                List<String> r6 = new ArrayList<String>();
-                r6.add("未缴罚款总额");
-                r6.add(String.valueOf(FineDao.sumUnpaid(uid, all)));
-                rows.add(r6);
-                List<String> r7 = new ArrayList<String>();
-                r7.add("延期任务数");
-                r7.add(String.valueOf(StatDao.myDelayTasks(uid).size()));
-                rows.add(r7);
-                List<String> r8 = new ArrayList<String>();
-                r8.add("超期项目数");
-                r8.add(String.valueOf(StatDao.myOverdueProjects(uid, all).size()));
-                rows.add(r8);
-                List<String> r9 = new ArrayList<String>();
-                r9.add("超期任务数");
-                r9.add(String.valueOf(StatDao.myOverdueTasks(uid).size()));
-                rows.add(r9);
+                headers = buildAllHeaders();
+                rows = buildAllRows(uid, all);
             } else if ("myProjects".equals(type)) {//个人驾驶舱内点开查看并导出个人参加的项目
                 reportName = "项目状态明细";
                 List<Map<String, String>> data = StatDao.myProjects(uid, all);
@@ -301,6 +266,110 @@ public class StatServlet extends HttpServlet {
             req.getRequestDispatcher("/stat/teamdrive.jsp").forward(req, resp);
             return;
         }
+        //统计报表快照下载
+        if ("downloadSnapshot".equals(action)) {
+            String id = Web.p(req, "id");//要下载的快照id
+            Map<String, String> snap = StatDao.getSnapshot(id, uid);//检测用户id
+            if (snap == null) {
+                resp.sendRedirect(req.getContextPath() + "/stat");//快照路径
+                return;
+            }
+            File file = new File(snap.get("file_path"));
+            if (!file.exists()) {
+                resp.sendError(404, "快照文件不存在");
+                return;
+            }
+            String downloadName = snap.get("name") + ".xlsx";
+            String encoded = URLEncoder.encode(downloadName, "UTF-8").replace("+", "%20");
+            resp.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            resp.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encoded);
+            try (InputStream in = new FileInputStream(file); OutputStream out = resp.getOutputStream()) {
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = in.read(buf)) > 0) {
+                    out.write(buf, 0, len);
+                }
+            }
+            return;
+        }
+        //统计报表快照预览
+        if ("previewSnapshot".equals(action)) {
+            String id = Web.p(req, "id");
+            Map<String, String> snap = StatDao.getSnapshot(id, uid);
+            resp.setContentType("application/json;charset=UTF-8");
+            if (snap == null || snap.get("snapshot_data") == null) {
+                resp.getWriter().write("{\"headers\":[],\"rows\":[]}");
+                return;
+            }
+            resp.getWriter().write(snap.get("snapshot_data"));//保存快照时用 toSnapshotJson(headers, rows) 生成的JSON字符串直接写回浏览器
+            return;
+        }
+        //备忘录列表：id+标题+创建时间的JSON数组
+        if ("listMemos".equals(action)) {
+            resp.setContentType("application/json;charset=UTF-8");
+            //"select id, title, create_time from pm_memo where del_flag=0 and user_id=" + Db.esc(uid) + " order by id desc")
+            List<Map<String, String>> memos = StatDao.listMemos(uid);
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < memos.size(); i++) {
+                Map<String, String> m = memos.get(i);
+                if (i > 0) sb.append(",");
+                sb.append("{\"id\":\"").append(m.get("id")).append("\",")
+                        .append("\"title\":\"").append(jsonEscape(m.get("title"))).append("\",")
+                        .append("\"create_time\":\"").append(m.get("create_time")).append("\"}");
+            }
+            sb.append("]");
+            resp.getWriter().write(sb.toString());
+            return;
+        }
+        //备忘录内容详情
+        if ("getMemo".equals(action)) {
+            String id = Web.p(req, "id");
+            resp.setContentType("application/json;charset=UTF-8");
+            //"select id, title, content, create_time from pm_memo where id=" + id + " and user_id=" + Db.esc(uid) + " and del_flag=0")
+            Map<String, String> memo = StatDao.getMemo(id, uid);
+            if (memo == null) {
+                resp.getWriter().write("{\"ok\":false}");
+                return;
+            }
+            resp.getWriter().write("{\"ok\":true,\"title\":\"" + jsonEscape(memo.get("title")) +
+                    "\",\"content\":\"" + jsonEscape(memo.get("content")) +
+                    "\",\"create_time\":\"" + memo.get("create_time") + "\"}");
+            return;
+        }
+        //团队留言列表
+        if ("listTeamMessages".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            resp.setContentType("application/json;charset=UTF-8");
+            List<Map<String, String>> list = StatDao.listTeamMessages(projectId);
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < list.size(); i++) {
+                Map<String, String> m = list.get(i);
+                if (i > 0) sb.append(",");
+                sb.append("{\"id\":\"").append(m.get("id")).append("\",")
+                        .append("\"title\":\"").append(jsonEscape(m.get("title"))).append("\",")
+                        .append("\"user_name\":\"").append(jsonEscape(m.get("user_name"))).append("\",")
+                        .append("\"create_time\":\"").append(m.get("create_time")).append("\"}");
+            }
+            sb.append("]");
+            resp.getWriter().write(sb.toString());
+            return;
+        }
+        //团队留言内容详情
+        if ("getTeamMessage".equals(action)) {
+            String id = Web.p(req, "id");
+            resp.setContentType("application/json;charset=UTF-8");
+            Map<String, String> msg = StatDao.getTeamMessage(id);
+            if (msg == null) {
+                resp.getWriter().write("{\"ok\":false}");
+                return;
+            }
+            resp.getWriter().write("{\"ok\":true,\"title\":\"" + jsonEscape(msg.get("title")) +
+                    "\",\"content\":\"" + jsonEscape(msg.get("content")) +
+                    "\",\"user_name\":\"" + jsonEscape(msg.get("user_name")) +
+                    "\",\"create_time\":\"" + msg.get("create_time") + "\"}");
+            return;
+        }
+
         //自定义报表回显参数
         req.setAttribute("customType", type);//选择的维度(项目任务二选一)
         req.setAttribute("customStatus", status);//选择的状态
@@ -328,10 +397,98 @@ public class StatServlet extends HttpServlet {
         if (b == null || b.get("total") == null) return "0";
         return b.get("total");
     }
+
+    // ---------- 新增辅助方法：统计报表"全部数据"表头/数据，供导出与快照复用 ----------
+    private List<String> buildAllHeaders() {
+        List<String> headers = new ArrayList<String>();
+        headers.add("指标名称");
+        headers.add("数值");
+        return headers;
+    }
+    private List<List<String>> buildAllRows(String uid, boolean all) {
+        List<List<String>> rows = new ArrayList<List<String>>();
+        long projectTotal = ProjectDao.countAll(uid, all);
+        long taskTotal = StatDao.countMyTasks(uid);
+        long taskDone = StatDao.countMyDoneTasks(uid);
+//    public static Map<String, String> sumBudget(String uid, boolean all) {
+//        return Db.queryOne("select ifnull(sum(p.budget),0) as total from pm_project p"
+//                + " where p.del_flag=0" + scope(uid, all));
+        //统计报表首页8个卡片里展现的数据
+        List<String> r1 = new ArrayList<String>();//表格内容第一行
+        r1.add("项目总数");//数据名
+        r1.add(String.valueOf(projectTotal));//数据值
+        rows.add(r1);//整行存起来准备输出
+        List<String> r2 = new ArrayList<String>();
+        r2.add("预算总额");
+        r2.add(sumBudgetStr(uid, all));
+        rows.add(r2);
+        List<String> r3 = new ArrayList<String>();
+        r3.add("任务总数");
+        r3.add(String.valueOf(taskTotal));
+        rows.add(r3);
+        List<String> r4 = new ArrayList<String>();
+        r4.add("已完成任务数");
+        r4.add(String.valueOf(taskDone));
+        rows.add(r4);
+        List<String> r5 = new ArrayList<String>();
+        r5.add("待审批申请数");
+        r5.add(String.valueOf(ApprovalDao.countPending(uid, all)));
+        rows.add(r5);
+        List<String> r6 = new ArrayList<String>();
+        r6.add("未缴罚款总额");
+        r6.add(String.valueOf(FineDao.sumUnpaid(uid, all)));
+        rows.add(r6);
+        List<String> r7 = new ArrayList<String>();
+        r7.add("延期任务数");
+        r7.add(String.valueOf(StatDao.myDelayTasks(uid).size()));
+        rows.add(r7);
+        List<String> r8 = new ArrayList<String>();
+        r8.add("超期项目数");
+        r8.add(String.valueOf(StatDao.myOverdueProjects(uid, all).size()));
+        rows.add(r8);
+        List<String> r9 = new ArrayList<String>();
+        r9.add("超期任务数");
+        r9.add(String.valueOf(StatDao.myOverdueTasks(uid).size()));
+        rows.add(r9);
+        return rows;
+    }
+    // 把表头/行数据转成快照 JSON 字符串（用于预览）
+    private String toSnapshotJson(List<String> headers, List<List<String>> rows) {
+        StringBuilder sb = new StringBuilder("{\"headers\":[");
+        for (int i = 0; i < headers.size(); i++) {
+            if (i > 0) sb.append(",");
+            sb.append("\"").append(jsonEscape(headers.get(i))).append("\"");
+        }
+        sb.append("],\"rows\":[");
+        for (int r = 0; r < rows.size(); r++) {
+            if (r > 0) sb.append(",");
+            sb.append("[");
+            List<String> row = rows.get(r);
+            for (int c = 0; c < row.size(); c++) {
+                if (c > 0) sb.append(",");
+                sb.append("\"").append(jsonEscape(row.get(c))).append("\"");
+            }
+            sb.append("]");
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+    // JSON 字符串转义
+    private String jsonEscape(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
+    }
+
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");
         String action = Web.p(req, "action");
+        String uid = Web.uid(req);
+        boolean all = Web.isAdmin(req);//有无完整权限(管理员标识)
         //更新成本
         if ("updateCost".equals(action)) {
             String projectId = Web.p(req, "projectId");
@@ -340,6 +497,107 @@ public class StatServlet extends HttpServlet {
             resp.getWriter().write("success");
             return;
         }
+
+        // ========== 以下为新增：快照保存 / 删除 / 改名 ==========
+
+        // 保存统计快照（复用"导出统计报表Excel"type=all 的数据，把 xlsx 保存到服务器）
+        if ("saveSnapshot".equals(action)) {
+            List<String> headers = buildAllHeaders();
+            List<List<String>> rows = buildAllRows(uid, all);
+            String timeLabel = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
+            String defaultName = timeLabel + "统计快照";
+            String timeStr = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
+            String uuidStr = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+            String fileName = "snapshot_" + uid + "_" + timeStr + "_" + uuidStr + ".xlsx";
+            //与项目文档一致，使用配置的上传目录下的 snapshots 子文件夹
+            String dir = Conf.get("pm.upload.dir", "PM_UPLOAD_DIR", System.getProperty("java.io.tmpdir") + File.separator + "pm-upload");
+            File folder = new File(dir, "snapshots");
+            if (!folder.exists()) folder.mkdirs();
+            File target = new File(folder, fileName);
+            try {
+                byte[] bytes = XlsxUtil.build("数据", headers, rows);
+                try (FileOutputStream fos = new FileOutputStream(target)) {
+                    fos.write(bytes);
+                }
+                String json = toSnapshotJson(headers, rows);
+                StatDao.addSnapshot(defaultName, fileName, target.getAbsolutePath(), json, uid);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            resp.sendRedirect(req.getContextPath() + "/stat");
+            return;
+        }
+        // 删除快照
+        if ("deleteSnapshot".equals(action)) {
+            String id = Web.p(req, "id");
+            // 先删文件
+            Map<String, String> snap = StatDao.getSnapshot(id, uid);
+            if (snap != null) {
+                File file = new File(snap.get("file_path"));
+                if (file.exists()) {
+                    file.delete();
+                }
+            }
+            StatDao.deleteSnapshot(id, uid);
+            resp.sendRedirect(req.getContextPath() + "/stat");
+            return;
+        }
+        // 改名
+        if ("renameSnapshot".equals(action)) {
+            String id = Web.p(req, "id");
+            String name = Web.p(req, "name");
+            if (name == null || name.trim().isEmpty()) name = "未命名快照";
+            StatDao.renameSnapshot(id, name.trim(), uid);
+            resp.sendRedirect(req.getContextPath() + "/stat");
+            return;
+        }
+
+        // ========== 以下为新增：备忘录 / 留言 的新增、删除（AJAX 返回 JSON） ==========
+
+        // 新增备忘录
+        if ("addMemo".equals(action)) {
+            String title = Web.p(req, "title");
+            String content = Web.p(req, "content");
+            resp.setContentType("application/json;charset=UTF-8");
+            if (title == null || title.trim().isEmpty()) {
+                resp.getWriter().write("{\"ok\":false,\"msg\":\"标题不能为空\"}");
+                return;
+            }
+            StatDao.addMemo(uid, title.trim(), content == null ? "" : content);
+            resp.getWriter().write("{\"ok\":true}");
+            return;
+        }
+        // 删除备忘录（不校验上传者）
+        if ("deleteMemo".equals(action)) {
+            String id = Web.p(req, "id");
+            resp.setContentType("application/json;charset=UTF-8");
+            StatDao.deleteMemo(id);
+            resp.getWriter().write("{\"ok\":true}");
+            return;
+        }
+        // 新增团队留言
+        if ("addTeamMessage".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            String title = Web.p(req, "title");
+            String content = Web.p(req, "content");
+            resp.setContentType("application/json;charset=UTF-8");
+            if (title == null || title.trim().isEmpty()) {
+                resp.getWriter().write("{\"ok\":false,\"msg\":\"标题不能为空\"}");
+                return;
+            }
+            StatDao.addTeamMessage(projectId, uid, title.trim(), content == null ? "" : content);
+            resp.getWriter().write("{\"ok\":true}");
+            return;
+        }
+        // 删除团队留言（不校验上传者）
+        if ("deleteTeamMessage".equals(action)) {
+            String id = Web.p(req, "id");
+            resp.setContentType("application/json;charset=UTF-8");
+            StatDao.deleteTeamMessage(id);
+            resp.getWriter().write("{\"ok\":true}");
+            return;
+        }
+
         resp.sendRedirect(req.getContextPath() + "/stat");
     }
 }

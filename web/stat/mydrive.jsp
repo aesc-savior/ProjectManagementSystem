@@ -139,8 +139,46 @@
   </div>
 </div>
 
+<!--备忘录-->
+<div class="card print-hide">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+    <h3 style="margin:0;">我的备忘录</h3>
+    <button class="btn btn-primary" type="button" onclick="openMemoEditor()">新增备忘录</button>
+  </div>
+  <div id="memoList"></div>
+</div>
+<!--备忘录内容详情-->
+<div id="memoDetailModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
+  <div style="position:relative; margin:80px auto; background:#fff; width:60%; max-height:70%; overflow:auto; padding:20px; border-radius:8px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <h3 id="memoDetailTitle" style="margin:0;"></h3>
+      <button type="button" class="btn btn-sm" onclick="document.getElementById('memoDetailModal').style.display='none';">关闭</button>
+    </div>
+    <div style="color:#888; font-size:12px; margin-bottom:15px;" id="memoDetailTime"></div>
+    <div id="memoDetailContent" style="white-space:pre-wrap;"></div>
+  </div>
+</div>
+<!--备忘录编辑框-->
+<div id="memoEditorModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
+  <div style="position:relative; margin:80px auto; background:#fff; width:60%; padding:20px; border-radius:8px;">
+    <h3 style="margin-top:0;">新增备忘录</h3>
+    <div style="margin-bottom:10px;">
+      <label>标题：</label>
+      <input type="text" id="memoTitleInput" style="width:100%;" maxlength="200">
+    </div>
+    <div style="margin-bottom:15px;">
+      <label>内容：</label>
+      <textarea id="memoContentInput" style="width:100%; height:200px;"></textarea>
+    </div>
+    <div style="text-align:right;">
+      <button class="btn" type="button" onclick="document.getElementById('memoEditorModal').style.display='none';">取消</button>
+      <button class="btn btn-primary" type="button" onclick="saveMemo()">保存</button>
+    </div>
+  </div>
+</div>
+
 <script>
-//        if ("ajaxMyDriveTable".equals(action)) {
+  //        if ("ajaxMyDriveTable".equals(action)) {
   //resp.setContentType("application/json;charset=UTF-8");
   //PrintWriter out = resp.getWriter();
   //List<Map<String, String>> budgetList = StatDao.projectBudgetStatus(uid, all);
@@ -214,56 +252,131 @@
       }
     });
   }
-//        if ("ajaxMyDriveCards".equals(action)) {
-//resp.setContentType("application/json;charset=UTF-8");
-//PrintWriter out = resp.getWriter();
-//long taskTotal = StatDao.countMyTasks(uid);
-//long taskDone = StatDao.countMyDoneTasks(uid);
-//long delayTaskCount = StatDao.myDelayTasks(uid).size();
-//long overdueProjCount = StatDao.myOverdueProjects(uid, all).size();
-//long overdueTaskCount = StatDao.myOverdueTasks(uid).size();
-//Map<String, String> myHours = StatDao.myHours(uid);
-//String est = "0";
-//String act = "0";
-//if (myHours != null) {
-//  if (myHours.get("est") != null) est = myHours.get("est");
-//  if (myHours.get("act") != null) act = myHours.get("act");
-//}
-//StringBuilder json = new StringBuilder("{");
-//json.append("\"taskTotal\":").append(taskTotal).append(",");
-//json.append("\"taskDone\":").append(taskDone).append(",");
-//json.append("\"delayTaskCount\":").append(delayTaskCount).append(",");
-//json.append("\"overdueProjCount\":").append(overdueProjCount).append(",");
-//json.append("\"overdueTaskCount\":").append(overdueTaskCount).append(",");
-//json.append("\"est\":").append(est).append(",");
-//json.append("\"act\":").append(act);
-//json.append("}");
-//out.print(json.toString());
-//out.flush();
-//return;
-function refreshDashboard() {
-  fetch('<%= ctx %>/stat?action=ajaxMyDriveCards')
-          .then(response => response.json())
-          .then(data => {
-            document.getElementById('card-projectTotal').innerText = data.projectTotal;
-            document.getElementById('card-doneRate').innerText = data.doneRate + '%';
-            document.getElementById('card-taskDone').innerText = data.taskDone;
-            document.getElementById('card-taskTotal').innerText = data.taskTotal;
-            document.getElementById('card-delayTaskCount').innerText = data.delayTaskCount;
-            document.getElementById('card-overdueProjCount').innerText = data.overdueProjCount;
-            document.getElementById('card-overdueTaskCount').innerText = data.overdueTaskCount;
-            document.getElementById('card-est').innerText = data.est;
-            document.getElementById('card-act').innerText = data.act;
-            var hourRate = 0;
-            if (parseFloat(data.est) > 0) {
-              hourRate = Math.round(parseFloat(data.act) / parseFloat(data.est) * 100);
-            }
-            document.getElementById('bar-act-fill').style.width = Math.min(hourRate, 100) + '%';
-          });
-}
+  //        if ("ajaxMyDriveCards".equals(action)) {
+  //resp.setContentType("application/json;charset=UTF-8");
+  //PrintWriter out = resp.getWriter();
+  //long taskTotal = StatDao.countMyTasks(uid);
+  //long taskDone = StatDao.countMyDoneTasks(uid);
+  //long delayTaskCount = StatDao.myDelayTasks(uid).size();
+  //long overdueProjCount = StatDao.myOverdueProjects(uid, all).size();
+  //long overdueTaskCount = StatDao.myOverdueTasks(uid).size();
+  //Map<String, String> myHours = StatDao.myHours(uid);
+  //String est = "0";
+  //String act = "0";
+  //if (myHours != null) {
+  //  if (myHours.get("est") != null) est = myHours.get("est");
+  //  if (myHours.get("act") != null) act = myHours.get("act");
+  //}
+  //StringBuilder json = new StringBuilder("{");
+  //json.append("\"taskTotal\":").append(taskTotal).append(",");
+  //json.append("\"taskDone\":").append(taskDone).append(",");
+  //json.append("\"delayTaskCount\":").append(delayTaskCount).append(",");
+  //json.append("\"overdueProjCount\":").append(overdueProjCount).append(",");
+  //json.append("\"overdueTaskCount\":").append(overdueTaskCount).append(",");
+  //json.append("\"est\":").append(est).append(",");
+  //json.append("\"act\":").append(act);
+  //json.append("}");
+  //out.print(json.toString());
+  //out.flush();
+  //return;
+  function refreshDashboard() {
+    fetch('<%= ctx %>/stat?action=ajaxMyDriveCards')
+            .then(response => response.json())
+            .then(data => {
+              document.getElementById('card-projectTotal').innerText = data.projectTotal;
+              document.getElementById('card-doneRate').innerText = data.doneRate + '%';
+              document.getElementById('card-taskDone').innerText = data.taskDone;
+              document.getElementById('card-taskTotal').innerText = data.taskTotal;
+              document.getElementById('card-delayTaskCount').innerText = data.delayTaskCount;
+              document.getElementById('card-overdueProjCount').innerText = data.overdueProjCount;
+              document.getElementById('card-overdueTaskCount').innerText = data.overdueTaskCount;
+              document.getElementById('card-est').innerText = data.est;
+              document.getElementById('card-act').innerText = data.act;
+              var hourRate = 0;
+              if (parseFloat(data.est) > 0) {
+                hourRate = Math.round(parseFloat(data.act) / parseFloat(data.est) * 100);
+              }
+              document.getElementById('bar-act-fill').style.width = Math.min(hourRate, 100) + '%';
+            });
+  }
+  function escapeHtml(s) {//特殊字符转义
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function loadMemos() {//获取备忘录列表
+    fetch('<%= ctx %>/stat?action=listMemos')
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+              var list = document.getElementById('memoList');
+              if (!data || data.length === 0) {
+                list.innerHTML = '<div class="empty" style="text-align:center; padding:20px;">暂无备忘录</div>';
+                return;
+              }
+              var html = '<table class="grid"><thead><tr><th>标题</th><th style="width:180px;">创建时间</th><th style="width:100px;">操作</th></tr></thead><tbody>';
+              data.forEach(function(m) {
+                html += '<tr>';
+                //备忘录标题点击跳转viewMemo详情
+                html += '<td><a href="javascript:void(0);" onclick="viewMemo(\'' + m.id + '\')" style="color:#007bff;">' + escapeHtml(m.title) + '</a></td>';
+                html += '<td>' + escapeHtml(m.create_time) + '</td>';
+                html += '<td><button class="btn btn-sm" type="button" onclick="deleteMemo(\'' + m.id + '\')" style="color:#dc3545;">删除</button></td>';
+                html += '</tr>';
+              });
+              html += '</tbody></table>';
+              list.innerHTML = html;
+            });
+  }
+  function viewMemo(id) {//内容详情
+    fetch('<%= ctx %>/stat?action=getMemo&id=' + id)
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+              if (!data.ok) { alert('备忘录不存在'); return; }
+              document.getElementById('memoDetailTitle').innerText = data.title;
+              document.getElementById('memoDetailTime').innerText = '创建时间：' + data.create_time;
+              document.getElementById('memoDetailContent').innerText = data.content;
+              document.getElementById('memoDetailModal').style.display = 'block';
+            });
+  }
+  function openMemoEditor() {//新增备忘录
+    document.getElementById('memoTitleInput').value = '';
+    document.getElementById('memoContentInput').value = '';
+    document.getElementById('memoEditorModal').style.display = 'block';
+  }
+  function saveMemo() {//保存备忘录
+    var title = document.getElementById('memoTitleInput').value.trim();
+    var content = document.getElementById('memoContentInput').value;
+    if (title === '') { alert('请填写标题'); return; }
+    fetch('<%= ctx %>/stat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: 'action=addMemo&title=' + encodeURIComponent(title) + '&content=' + encodeURIComponent(content)
+    }).then(function(r) { return r.json(); }).then(function(data) {
+      if (data.ok) {
+        document.getElementById('memoEditorModal').style.display = 'none';
+        loadMemos();
+      } else {
+        alert(data.msg || '保存失败');
+      }
+    });
+  }
+  function deleteMemo(id) {
+    if (!confirm('确定删除该备忘录吗？')) return;
+    fetch('<%= ctx %>/stat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: 'action=deleteMemo&id=' + id
+    }).then(function(r) { return r.json(); }).then(function(data) {
+      if (data.ok) {
+        loadMemos();
+      } else {
+        alert('删除失败');
+      }
+    });
+  }
+
   window.onload = function() {
     refreshDashboard();
     loadCostTable();
+    loadMemos();
     setInterval(function() {
       refreshDashboard();
       loadCostTable();

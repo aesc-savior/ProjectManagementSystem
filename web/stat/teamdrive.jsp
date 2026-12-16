@@ -231,6 +231,125 @@
     </div>
     <% } %>
 </div>
+<!--团队(项目)留言-->
+<% if (projectInfo != null) { %>
+<div class="card print-hide">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 style="margin:0;">团队留言</h3>
+        <button class="btn btn-primary" type="button" onclick="openMessageEditor()">新增留言</button>
+    </div>
+    <div id="messageList"></div>
+</div>
+<!--留言详情-->
+<div id="messageDetailModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
+    <div style="position:relative; margin:80px auto; background:#fff; width:60%; max-height:70%; overflow:auto; padding:20px; border-radius:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 id="messageDetailTitle" style="margin:0;"></h3>
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('messageDetailModal').style.display='none';">关闭</button>
+        </div>
+        <div style="color:#888; font-size:12px; margin-bottom:15px;" id="messageDetailMeta"></div>
+        <div id="messageDetailContent" style="white-space:pre-wrap;"></div>
+    </div>
+</div>
+<!--新建编辑框-->
+<div id="messageEditorModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
+    <div style="position:relative; margin:80px auto; background:#fff; width:60%; padding:20px; border-radius:8px;">
+        <h3 style="margin-top:0;">新增留言</h3>
+        <div style="margin-bottom:10px;">
+            <label>标题：</label>
+            <input type="text" id="messageTitleInput" style="width:100%;" maxlength="200">
+        </div>
+        <div style="margin-bottom:15px;">
+            <label>内容：</label>
+            <textarea id="messageContentInput" style="width:100%; height:200px;"></textarea>
+        </div>
+        <div style="text-align:right;">
+            <button class="btn" type="button" onclick="document.getElementById('messageEditorModal').style.display='none';">取消</button>
+            <button class="btn btn-primary" type="button" onclick="saveMessage()">保存</button>
+        </div>
+    </div>
+</div>
+<script>
+    var CURRENT_PROJECT_ID = '<%= currentProjectId %>';
+    function escapeHtml(s) {//转义
+        if (s === null || s === undefined) return '';
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function loadMessages() {//获取留言列表
+        fetch('<%= ctx %>/stat?action=listTeamMessages&projectId=' + encodeURIComponent(CURRENT_PROJECT_ID))
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                var list = document.getElementById('messageList');
+                if (!data || data.length === 0) {
+                    list.innerHTML = '<div class="empty" style="text-align:center; padding:20px;">暂无留言</div>';
+                    return;
+                }
+                var html = '<table class="grid"><thead><tr><th>标题</th><th style="width:120px;">留言人</th><th style="width:180px;">时间</th><th style="width:100px;">操作</th></tr></thead><tbody>';
+                data.forEach(function(m) {
+                    html += '<tr>';
+                    html += '<td><a href="javascript:void(0);" onclick="viewMessage(\'' + m.id + '\')" style="color:#007bff;">' + escapeHtml(m.title) + '</a></td>';
+                    html += '<td>' + escapeHtml(m.user_name) + '</td>';
+                    html += '<td>' + escapeHtml(m.create_time) + '</td>';
+                    html += '<td><button class="btn btn-sm" type="button" onclick="deleteMessage(\'' + m.id + '\')" style="color:#dc3545;">删除</button></td>';
+                    html += '</tr>';
+                });
+                html += '</tbody></table>';
+                list.innerHTML = html;
+            });
+    }
+    function viewMessage(id) {//详情
+        fetch('<%= ctx %>/stat?action=getTeamMessage&id=' + id)
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                if (!data.ok) { alert('留言不存在'); return; }
+                document.getElementById('messageDetailTitle').innerText = data.title;
+                document.getElementById('messageDetailMeta').innerText = '留言人：' + data.user_name + ' | 时间：' + data.create_time;
+                document.getElementById('messageDetailContent').innerText = data.content;
+                document.getElementById('messageDetailModal').style.display = 'block';
+            });
+    }
+    function openMessageEditor() {//新增
+        document.getElementById('messageTitleInput').value = '';
+        document.getElementById('messageContentInput').value = '';
+        document.getElementById('messageEditorModal').style.display = 'block';
+    }
+    function saveMessage() {//存
+        var title = document.getElementById('messageTitleInput').value.trim();
+        var content = document.getElementById('messageContentInput').value;
+        if (title === '') { alert('请填写标题'); return; }
+        fetch('<%= ctx %>/stat', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: 'action=addTeamMessage&projectId=' + encodeURIComponent(CURRENT_PROJECT_ID) +
+                '&title=' + encodeURIComponent(title) + '&content=' + encodeURIComponent(content)
+        }).then(function(r) { return r.json(); }).then(function(data) {
+            if (data.ok) {
+                document.getElementById('messageEditorModal').style.display = 'none';
+                loadMessages();
+            } else {
+                alert(data.msg || '保存失败');
+            }
+        });
+    }
+    function deleteMessage(id) {//删除
+        if (!confirm('确定删除该留言吗？')) return;
+        fetch('<%= ctx %>/stat', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: 'action=deleteTeamMessage&id=' + id
+        }).then(function(r) { return r.json(); }).then(function(data) {
+            if (data.ok) {
+                loadMessages();
+            } else {
+                alert('删除失败');
+            }
+        });
+    }
+
+    loadMessages();
+</script>
+<% } %>
+
 <script>
     setTimeout(function(){ location.reload(); }, 30000);//每30秒自动刷新整个页面获取最新数据
 </script>

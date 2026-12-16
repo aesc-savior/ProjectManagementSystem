@@ -758,6 +758,9 @@ CREATE TABLE `pm_task` (
   `pause_time` datetime DEFAULT NULL COMMENT '暂停时间',
   `resume_time` datetime DEFAULT NULL COMMENT '恢复时间',
   `pause_status` varchar(16) DEFAULT NULL COMMENT '暂停前状态',
+  `actual_start_date` date DEFAULT NULL COMMENT '实际开始',
+  `actual_end_date` date DEFAULT NULL COMMENT '实际完成',
+  `deviation_reason` varchar(500) DEFAULT NULL COMMENT '进度/工时偏差原因',
   PRIMARY KEY (`id`),
   KEY `idx_project` (`project_id`),
   KEY `idx_parent` (`parent_id`),
@@ -1008,11 +1011,7 @@ CREATE TABLE `pm_weekly` (
 
 LOCK TABLES `pm_weekly` WRITE;
 /*!40000 ALTER TABLE `pm_weekly` DISABLE KEYS */;
-INSERT INTO `pm_weekly` (`id`,`project_id`,`user_id`,`week_no`,`done_text`,`plan_text`,`issue_text`,`hours`,`progress`,`status`,`review`,`score`,`reviewer`,`review_time`,`attach_name`,`attach_path`,`attach_size`,`submit_time`,`withdraw_time`,`create_time`) VALUES
-(1,1,3,'2026-W45','完成首页视觉稿与 3 个产品页切图；组件库完成按钮与表单。','完成案例页与组件库剩余组件。','设计稿变更两次，进度略延后。',38.0,70.00,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 17:30:00',NULL,'2026-12-13 14:22:41'),
-(2,1,3,'2026-W46','完成首页改版与联调','推进上线','等接口',40.0,45.00,'DRAFT',NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,'2026-12-13 14:22:41'),
-(3,1,2,'2026-W46','后端接口完成项目与任务模块。','完成周报与文档接口。','测试环境数据库不稳定。',36.0,60.00,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-13 18:05:00',NULL,'2026-12-13 14:22:41'),
-(4,2,3,'2026-W45','土建完成 50%，配电进场。','完成机柜到货验收。','物业施工时间受限。',42.0,50.00,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 16:40:00',NULL,'2026-12-13 14:22:41');
+INSERT INTO `pm_weekly` VALUES (1,1,3,'2026-W45','完成首页视觉稿与 3 个产品页切图；组件库完成按钮与表单。','完成案例页与组件库剩余组件。','设计稿变更两次，进度略延后。',38.0,NULL,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 17:30:00',NULL,'2026-12-13 14:22:41'),(2,1,3,'2026-W46','完成首页改版与联调','推进上线','等接口',40.0,NULL,'DRAFT',NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,'2026-12-13 14:22:41'),(3,1,2,'2026-W46','后端接口完成项目与任务模块。','完成周报与文档接口。','测试环境数据库不稳定。',36.0,NULL,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-13 18:05:00',NULL,'2026-12-13 14:22:41'),(4,2,3,'2026-W45','土建完成 50%，配电进场。','完成机柜到货验收。','物业施工时间受限。',42.0,NULL,'SUBMITTED',NULL,NULL,NULL,NULL,NULL,NULL,0,'2026-11-06 16:40:00',NULL,'2026-12-13 14:22:41');
 /*!40000 ALTER TABLE `pm_weekly` ENABLE KEYS */;
 UNLOCK TABLES;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
@@ -1029,6 +1028,44 @@ UNLOCK TABLES;
 -- PM-104：操作日志增加“结果”列（历史数据默认成功；登录失败记 FAILED/LOGIN_FAIL）
 ALTER TABLE `pm_log`
     ADD COLUMN `result` VARCHAR(16) NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS/FAILED';
+
+CREATE TABLE IF NOT EXISTS `pm_milestone` (
+                                              `id` bigint NOT NULL AUTO_INCREMENT,
+                                              `project_id` bigint NOT NULL,
+                                              `name` varchar(255) NOT NULL COMMENT '里程碑名称',
+    `description` varchar(2000) DEFAULT NULL,
+    `acceptance` varchar(2000) DEFAULT NULL COMMENT '验收标准',
+    `due_date` date DEFAULT NULL COMMENT '计划完成日期',
+    `actual_date` date DEFAULT NULL COMMENT '实际完成日期',
+    `status` varchar(16) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/REACHED/MISSED',
+    `owner_id` bigint DEFAULT NULL,
+    `warn_days` int NOT NULL DEFAULT '3' COMMENT '提前预警天数',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` datetime DEFAULT NULL,
+    `creator` varchar(64) DEFAULT NULL,
+    `del_flag` tinyint NOT NULL DEFAULT '0',
+    PRIMARY KEY (`id`),
+    KEY `idx_milestone_project` (`project_id`,`due_date`),
+    KEY `idx_milestone_status` (`status`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='项目里程碑';
+
+CREATE TABLE IF NOT EXISTS `pm_worklog` (
+                                            `id` bigint NOT NULL AUTO_INCREMENT,
+                                            `project_id` bigint NOT NULL,
+                                            `task_id` bigint NOT NULL,
+                                            `user_id` bigint NOT NULL,
+                                            `user_name` varchar(64) DEFAULT NULL,
+    `work_date` date NOT NULL,
+    `hours` decimal(5,1) NOT NULL DEFAULT '0.0',
+    `content` varchar(1000) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` datetime DEFAULT NULL,
+    `del_flag` tinyint NOT NULL DEFAULT '0',
+    PRIMARY KEY (`id`),
+    KEY `idx_worklog_task` (`task_id`,`work_date`),
+    KEY `idx_worklog_project` (`project_id`,`work_date`),
+    KEY `idx_worklog_user` (`user_id`,`work_date`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='任务工时记录';
 
 SET FOREIGN_KEY_CHECKS = 1;
 
