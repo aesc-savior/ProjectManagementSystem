@@ -229,6 +229,9 @@
         <listener-class>pm.util.TaskDueRemindJob</listener-class>
     </listener>
 
+    <listener>
+        <listener-class>pm.util.ProgressDailyJob</listener-class>
+    </listener>
     <!-- 项目标签（PM-007） -->
     <servlet>
         <servlet-name>tag</servlet-name>

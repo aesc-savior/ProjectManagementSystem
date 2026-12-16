@@ -48,6 +48,13 @@
     String projectId = (String) request.getAttribute("projectId");
     String today = (String) request.getAttribute("today");
     String empty = (String) request.getAttribute("empty");
+    Boolean ganttCanManage = (Boolean) request.getAttribute("canManage");
+    Set<String> criticalIds = (Set<String>) request.getAttribute("criticalIds");
+    if (criticalIds == null) {
+        criticalIds = new HashSet<String>();
+    }
+    Integer criticalCount = (Integer) request.getAttribute("criticalCount");
+    Integer criticalDays = (Integer) request.getAttribute("criticalDays");
 
     if (rows == null) rows = new ArrayList<Map<String, Object>>();
     if (edges == null) edges = new ArrayList<Map<String, String>>();
@@ -110,6 +117,9 @@
             <% } else { %>
             选择项目查看甘特图。
             <% } %>
+            <% if (criticalCount != null) { %>
+            · 关键路径 <%= criticalCount %> 个任务，总工期 <%= criticalDays %> 天
+            <% } %>
         </div>
     </div>
     <a class="btn" href="<%= ctx %>/progress?action=overview&projectId=<%= h(projectId) %>">返回进度</a>
@@ -141,10 +151,15 @@
     <div class="empty">任务还没有设置开始/截止日期</div>
     <% } else { %>
     <div class="sub" style="margin-bottom:8px;">
-        颜色：待开始 / 进行中 / 暂停 / 已完成 / 已取消；蓝条为实际进度，箭头从“前置”指向“后置”。
+        颜色：待开始 / 进行中 / 暂停 / 已完成 / 已取消；红框 = 延期或关键路径；蓝条 = 实际进度；拖拽叶子任务条调整日期。
     </div>
-    <div style="overflow-x:auto;">
-        <svg width="<%= width %>" height="<%= height %>"
+    <div id="ganttWrap"
+         data-project-id="<%= h(projectId) %>"
+         data-day-w="<%= dayW %>"
+         data-min="<%= min == null ? "" : min.toString() %>"
+         data-can-manage="<%= Boolean.TRUE.equals(ganttCanManage) ? "1" : "0" %>"
+         style="overflow-x:auto;">
+        <svg id="ganttSvg" width="<%= width %>" height="<%= height %>"
              viewBox="0 0 <%= width %> <%= height %>"
              xmlns="http://www.w3.org/2000/svg"
              style="display:block;font-family:Arial,'Microsoft YaHei',sans-serif;font-size:12px;">
@@ -280,15 +295,28 @@
                     overdue = ((Number) ov).intValue();
                 }
                 int fillW = (int) Math.round(b[2] * prog / 100.0);
+                boolean leaf = Boolean.TRUE.equals(r.get("leaf"));
+                boolean critical = criticalIds.contains(id);
+                LocalDate gs = ganttDate(r.get("start_date"));
+                LocalDate ge = ganttDate(r.get("due_date"));
+                if (gs == null) gs = ge;
+                if (ge == null) ge = gs;
             %>
-            <rect x="<%= b[0] %>" y="<%= b[1] %>" width="<%= b[2] %>" height="<%= barH %>"
+            <rect class="gantt-bar"
+                  data-task-id="<%= id %>"
+                  data-start="<%= gs %>"
+                  data-due="<%= ge %>"
+                  data-leaf="<%= leaf ? "1" : "0" %>"
+                  data-orig-x="<%= b[0] %>"
+                  x="<%= b[0] %>" y="<%= b[1] %>" width="<%= b[2] %>" height="<%= barH %>"
                   rx="4" fill="<%= ganttFill(st) %>"
-                  stroke="<%= overdue > 0 ? "#dc2626" : ganttStroke(st) %>"
-                  stroke-width="<%= overdue > 0 ? 2 : 1 %>"/>
+                  stroke="<%= (overdue > 0 || critical) ? "#dc2626" : ganttStroke(st) %>"
+                  stroke-width="<%= (overdue > 0 || critical) ? 2 : 1 %>"
+                  style="cursor:<%= (Boolean.TRUE.equals(ganttCanManage) && leaf) ? "grab" : "default" %>"/>
             <rect x="<%= b[0] %>" y="<%= b[1] %>" width="<%= fillW %>" height="<%= barH %>"
-                  rx="4" fill="#2563eb" opacity="0.35"/>
+                  rx="4" fill="#2563eb" opacity="0.35" pointer-events="none"/>
             <text x="<%= b[0] + b[2] / 2 %>" y="<%= b[1] + 13 %>"
-                  text-anchor="middle" fill="#1e293b" font-size="10">
+                  text-anchor="middle" fill="#1e293b" font-size="10" pointer-events="none">
                 <%= Math.round(prog) %>%
             </text>
             <%
@@ -296,6 +324,77 @@
                 }
             %>
         </svg>
+        <script>
+            (function () {
+                var wrap = document.getElementById('ganttWrap');
+                var svg = document.getElementById('ganttSvg');
+                if (!wrap || !svg || wrap.getAttribute('data-can-manage') !== '1') return;
+                var dayW = parseInt(wrap.getAttribute('data-day-w'), 10);
+                var projectId = wrap.getAttribute('data-project-id');
+                var drag = null;
+
+                function parseDate(s) {
+                    var p = s.split('-');
+                    return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+                }
+                function addDays(s, n) {
+                    var d = parseDate(s);
+                    d.setUTCDate(d.getUTCDate() + n);
+                    return d.toISOString().slice(0, 10);
+                }
+                function onMove(ev) {
+                    if (!drag) return;
+                    var days = Math.round((ev.clientX - drag.startX) / dayW);
+                    drag.days = days;
+                    drag.bar.setAttribute('x', drag.origX + days * dayW);
+                }
+                function onUp() {
+                    if (!drag) return;
+                    document.removeEventListener('mousemove', onMove);
+                    document.removeEventListener('mouseup', onUp);
+                    var d = drag;
+                    drag = null;
+                    if (d.days === 0) return;
+                    var body = 'action=moveTask&projectId=' + encodeURIComponent(projectId)
+                        + '&taskId=' + encodeURIComponent(d.bar.getAttribute('data-task-id'))
+                        + '&startDate=' + encodeURIComponent(addDays(d.start, d.days))
+                        + '&dueDate=' + encodeURIComponent(addDays(d.due, d.days));
+                    var xhr = new XMLHttpRequest();
+                    xhr.open('POST', '<%= ctx %>/progress', true);
+                    xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded;charset=UTF-8');
+                    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+                    xhr.onreadystatechange = function () {
+                        if (xhr.readyState !== 4) return;
+                        var res = {};
+                        try { res = JSON.parse(xhr.responseText); } catch (e) {}
+                        if (!res.ok) {
+                            alert(res.msg || '日期保存失败，已恢复');
+                        }
+                        location.reload();
+                    };
+                    xhr.send(body);
+                }
+                function onDown(ev) {
+                    var bar = ev.currentTarget;
+                    if (bar.getAttribute('data-leaf') !== '1') return;
+                    ev.preventDefault();
+                    drag = {
+                        bar: bar,
+                        startX: ev.clientX,
+                        origX: parseFloat(bar.getAttribute('data-orig-x')),
+                        start: bar.getAttribute('data-start'),
+                        due: bar.getAttribute('data-due'),
+                        days: 0
+                    };
+                    document.addEventListener('mousemove', onMove);
+                    document.addEventListener('mouseup', onUp);
+                }
+                var bars = svg.querySelectorAll('rect.gantt-bar');
+                for (var i = 0; i < bars.length; i++) {
+                    bars[i].addEventListener('mousedown', onDown);
+                }
+            })();
+        </script>
     </div>
     <% } %>
 </div>

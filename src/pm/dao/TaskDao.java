@@ -147,6 +147,23 @@ public class TaskDao {
         return newId > 0 ? String.valueOf(newId) : "";
     }
 
+    // 甘特图拖拽
+    public static int updateDates(String id, String start, String due) {
+        if (!Db.isId(id)) {
+            return 0;
+        }
+        start = start == null ? "" : start.trim();
+        due = due == null ? "" : due.trim();
+        if (!start.matches("\\d{4}-\\d{2}-\\d{2}")
+                || !due.matches("\\d{4}-\\d{2}-\\d{2}")
+                || due.compareTo(start) < 0) {
+            return 0;
+        }
+        return Db.update("update pm_task set start_date=" + dateOrNull(start)
+                + ", due_date=" + dateOrNull(due)
+                + ", update_time='" + Db.now() + "' where id=" + id + " and del_flag=0");
+    }
+
     public static String updateProgress(String id, int progress, String actualHours) {
         return updateProgress(id, progress, actualHours, "", "", "");
     }

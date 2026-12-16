@@ -72,7 +72,37 @@ public class ProgressDao {
                 delayed++;
             }
         }
+        double totalHours = 0;
+        double doneHours = 0;
+        for (Map<String, String> t : allLeaves) {
+            double h = Math.max(0, number(t.get("estimate_hours")));
+            totalHours += h;
+            doneHours += h * progress(t) / 100.0;
+        }
 
+        List<Map<String, Object>> alerts = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> r : rows) {
+            if (!Boolean.TRUE.equals(r.get("leaf"))) {
+                continue;
+            }
+            int od = ((Integer) r.get("overdue")).intValue();
+            String st = String.valueOf(r.get("status"));
+            Object dv = r.get("due_date");
+            String due = dv == null ? "" : String.valueOf(dv);
+            boolean soon = false;
+            if (!"DONE".equals(st) && !"CANCELED".equals(st) && !due.isEmpty()) {
+                try {
+                    LocalDate d = LocalDate.parse(due);
+                    long days = ChronoUnit.DAYS.between(today, d);
+                    soon = days >= 0 && days <= 3;
+                } catch (Exception e) {
+                    // 日期格式不对不算预警
+                }
+            }
+            if (od > 0 || soon) {
+                alerts.add(r);
+            }
+        }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("actual", Double.valueOf(round1(agg[0])));
         out.put("planned", Double.valueOf(round1(agg[1])));
@@ -80,11 +110,71 @@ public class ProgressDao {
         out.put("total", Integer.valueOf(allLeaves.size()));
         out.put("done", Integer.valueOf(done));
         out.put("delayed", Integer.valueOf(delayed));
+        out.put("totalHours", Double.valueOf(round1(totalHours)));
+        out.put("doneHours", Double.valueOf(round1(doneHours)));
+        out.put("remainingHours", Double.valueOf(round1(totalHours - doneHours)));
+        out.put("alerts", alerts);
         out.put("rows", rows);
         out.put("today", todayText);
         return out;
     }
+    public static void saveSnapshot(String projectId, String dateText) {
+        if (!Db.isId(projectId)) {
+            return;
+        }
+        String date = dateText == null || dateText.isEmpty() ? Db.today() : dateText;
+        if (!date.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return;
+        }
+        Map<String, Object> o = overview(projectId, date);
+        Db.update("insert into pm_progress_snapshot(project_id,snap_date,"
+                + "actual_progress,planned_progress,deviation,"
+                + "total_tasks,done_tasks,delayed_tasks,"
+                + "total_hours,done_hours,remaining_hours,create_time) values("
+                + projectId + ",'" + Db.esc(date) + "',"
+                + o.get("actual") + "," + o.get("planned") + "," + o.get("deviation") + ","
+                + o.get("total") + "," + o.get("done") + "," + o.get("delayed") + ","
+                + o.get("totalHours") + "," + o.get("doneHours") + "," + o.get("remainingHours")
+                + ",'" + Db.now() + "') on duplicate key update "
+                + "actual_progress=values(actual_progress),"
+                + "planned_progress=values(planned_progress),"
+                + "deviation=values(deviation),"
+                + "total_tasks=values(total_tasks),"
+                + "done_tasks=values(done_tasks),"
+                + "delayed_tasks=values(delayed_tasks),"
+                + "total_hours=values(total_hours),"
+                + "done_hours=values(done_hours),"
+                + "remaining_hours=values(remaining_hours),"
+                + "create_time=values(create_time)");
+    }
 
+    public static List<Map<String, String>> snapshots(String projectId, String from, String to) {
+        if (!Db.isId(projectId)) {
+            return new ArrayList<Map<String, String>>();
+        }
+        StringBuilder w = new StringBuilder(" where project_id=" + projectId);
+        if (from != null && from.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            w.append(" and snap_date >= '").append(Db.esc(from)).append("'");
+        }
+        if (to != null && to.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            w.append(" and snap_date <= '").append(Db.esc(to)).append("'");
+        }
+        return Db.query("select id,project_id,snap_date,actual_progress,planned_progress,deviation,"
+                + "total_tasks,done_tasks,delayed_tasks,total_hours,done_hours,remaining_hours,"
+                + "create_time from pm_progress_snapshot" + w
+                + " order by snap_date asc, id asc");
+    }
+
+    public static int snapshotAll(String dateText) {
+        List<Map<String, String>> ps = Db.query(
+                "select id from pm_project where del_flag=0");
+        int n = 0;
+        for (Map<String, String> p : ps) {
+            saveSnapshot(p.get("id"), dateText);
+            n++;
+        }
+        return n;
+    }
     private static void appendTree(Map<String, String> t,
                                    Map<String, List<Map<String, String>>> children,
                                    LocalDate today, int level,
