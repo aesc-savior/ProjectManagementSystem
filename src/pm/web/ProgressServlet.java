@@ -8,6 +8,8 @@ import pm.dao.ProgressDao;
 import pm.dao.UserDao;
 import pm.dao.WorklogDao;
 import pm.dao.TaskDependencyDao;
+import java.time.LocalDate;
+import pm.dao.TaskDao;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -47,6 +49,14 @@ public class ProgressServlet extends HttpServlet {
             overview(req, resp);
         }  else if ("gantt".equals(action)) {
             gantt(req, resp);
+        } else if ("moveTask".equals(action)) {
+            moveTask(req, resp);
+        } else if ("report".equals(action)) {
+            report(req, resp);
+        } else if ("burn".equals(action)) {
+            burn(req, resp);
+        } else if ("snapshot".equals(action)) {
+            snapshotNow(req, resp);
         } else if ("milestones".equals(action)) {
             milestones(req, resp);
         } else if ("milestoneForm".equals(action)) {
@@ -101,6 +111,11 @@ public class ProgressServlet extends HttpServlet {
         req.setAttribute("rows", summary.get("rows"));
         req.setAttribute("today", Db.today());
         req.setAttribute("edges", TaskDependencyDao.list(projectId));
+        Map<String, Object> critical = TaskDependencyDao.criticalPath(projectId);
+        req.setAttribute("criticalIds", critical.get("ids"));
+        req.setAttribute("criticalCount", critical.get("count"));
+        req.setAttribute("criticalDays", critical.get("duration"));
+        req.setAttribute("canManage", Boolean.valueOf(canManage(req, projectId)));
         req.getRequestDispatcher("/progress/gantt.jsp").forward(req, resp);
     }
 
@@ -131,10 +146,194 @@ public class ProgressServlet extends HttpServlet {
 
         req.setAttribute("projectId", projectId);
         req.setAttribute("project", project);
-        req.setAttribute("summary", ProgressDao.overview(projectId, Db.today()));
+        Map<String, Object> summary = ProgressDao.overview(projectId, Db.today());
+        Map<String, Object> critical = TaskDependencyDao.criticalPath(projectId);
+        summary.put("criticalCount", critical.get("count"));
+        summary.put("criticalDays", critical.get("duration"));
+        req.setAttribute("summary", summary);
         req.getRequestDispatcher("/progress/overview.jsp").forward(req, resp);
     }
+    private void moveTask(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String projectId = Web.p(req, "projectId");
+        String taskId = Web.p(req, "taskId");
+        String start = Web.p(req, "startDate");
+        String due = Web.p(req, "dueDate");
+        boolean ajax = "XMLHttpRequest".equalsIgnoreCase(req.getHeader("X-Requested-With"));
 
+        if (!"POST".equalsIgnoreCase(req.getMethod())) {
+            moveFail(resp, ajax, "只支持 POST");
+            return;
+        }
+        if (!Db.isId(projectId) || !Db.isId(taskId) || !canManage(req, projectId)) {
+            moveFail(resp, ajax, "没有调整日期的权限");
+            return;
+        }
+        start = start == null ? "" : start.trim();
+        due = due == null ? "" : due.trim();
+        if (!validDate(start) || !validDate(due) || due.compareTo(start) < 0) {
+            moveFail(resp, ajax, "日期不合法");
+            return;
+        }
+        Map<String, String> t = Db.queryOne(
+                "select project_id,status from pm_task where id=" + taskId + " and del_flag=0");
+        if (t == null || !projectId.equals(t.get("project_id"))) {
+            moveFail(resp, ajax, "任务不存在或不属于当前项目");
+            return;
+        }
+        if ("CANCELED".equals(t.get("status"))) {
+            moveFail(resp, ajax, "已取消任务不能调整日期");
+            return;
+        }
+        long children = Db.queryLong(
+                "select count(*) from pm_task where parent_id=" + taskId + " and del_flag=0");
+        if (children > 0) {
+            moveFail(resp, ajax, "阶段任务不能拖拽，请调整子任务");
+            return;
+        }
+        String conflict = TaskDependencyDao.dateConflict(projectId, taskId, start, due);
+        if (conflict != null) {
+            moveFail(resp, ajax, conflict);
+            return;
+        }
+        int n = TaskDao.updateDates(taskId, start, due);
+        if (n <= 0) {
+            moveFail(resp, ajax, "保存失败，请刷新后重试");
+            return;
+        }
+        LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "task:" + taskId,
+                "甘特图拖拽调整日期：" + start + " ~ " + due, Web.ip(req));
+        if (ajax) {
+            resp.setContentType("application/json;charset=UTF-8");
+            resp.getWriter().write("{\"ok\":true}");
+        } else {
+            redirect(req, resp, "/progress?action=gantt&projectId=" + projectId, "日期已调整");
+        }
+    }
+
+    private void moveFail(HttpServletResponse resp, boolean ajax, String msg) throws IOException {
+        if (ajax) {
+            resp.setContentType("application/json;charset=UTF-8");
+            resp.getWriter().write("{\"ok\":false,\"msg\":\"" + jsonEscape(msg) + "\"}");
+        } else {
+            resp.sendError(400, msg);
+        }
+    }
+
+    private String jsonEscape(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", " ").replace("\r", " ");
+    }
+
+    private boolean validDate(String s) {
+        try {
+            LocalDate.parse(s);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    private void report(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+        String uid = Web.uid(req);
+        boolean all = Web.isAdmin(req);
+        List<Map<String, String>> projects = ProjectDao.forSelect(uid, all);
+        String projectId = Web.p(req, "projectId");
+
+        if (!Db.isId(projectId) && !projects.isEmpty()) {
+            projectId = projects.get(0).get("id");
+        }
+        req.setAttribute("projects", projects);
+
+        if (!Db.isId(projectId) || !ProjectDao.canView(projectId, uid, all)) {
+            req.setAttribute("empty", "请选择有权限的项目");
+            req.getRequestDispatcher("/progress/report.jsp").forward(req, resp);
+            return;
+        }
+
+        Map<String, String> project = ProjectDao.get(projectId);
+        if (project == null) {
+            req.setAttribute("empty", "项目不存在");
+            req.getRequestDispatcher("/progress/report.jsp").forward(req, resp);
+            return;
+        }
+
+        String type = Web.p(req, "type");
+        if (!"day".equals(type) && !"week".equals(type) && !"month".equals(type)) {
+            type = "week";
+        }
+
+        LocalDate today = LocalDate.parse(Db.today());
+        LocalDate from;
+        if ("day".equals(type)) {
+            from = today;
+        } else if ("week".equals(type)) {
+            from = today.minusDays(6);
+        } else {
+            from = today.withDayOfMonth(1);
+        }
+
+        req.setAttribute("projectId", projectId);
+        req.setAttribute("project", project);
+        req.setAttribute("type", type);
+        req.setAttribute("from", from.toString());
+        req.setAttribute("to", today.toString());
+        req.setAttribute("canManage", Boolean.valueOf(canManage(req, projectId)));
+        req.setAttribute("snapshots",
+                ProgressDao.snapshots(projectId, from.toString(), today.toString()));
+        req.getRequestDispatcher("/progress/report.jsp").forward(req, resp);
+    }
+
+    private void burn(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+        String uid = Web.uid(req);
+        boolean all = Web.isAdmin(req);
+        List<Map<String, String>> projects = ProjectDao.forSelect(uid, all);
+        String projectId = Web.p(req, "projectId");
+
+        if (!Db.isId(projectId) && !projects.isEmpty()) {
+            projectId = projects.get(0).get("id");
+        }
+        req.setAttribute("projects", projects);
+
+        if (!Db.isId(projectId) || !ProjectDao.canView(projectId, uid, all)) {
+            req.setAttribute("empty", "请选择有权限的项目");
+            req.getRequestDispatcher("/progress/burn.jsp").forward(req, resp);
+            return;
+        }
+
+        Map<String, String> project = ProjectDao.get(projectId);
+        if (project == null) {
+            req.setAttribute("empty", "项目不存在");
+            req.getRequestDispatcher("/progress/burn.jsp").forward(req, resp);
+            return;
+        }
+
+        req.setAttribute("projectId", projectId);
+        req.setAttribute("project", project);
+        req.setAttribute("summary", ProgressDao.overview(projectId, Db.today()));
+        req.setAttribute("snapshots", ProgressDao.snapshots(projectId, null, null));
+        req.setAttribute("today", Db.today());
+        req.getRequestDispatcher("/progress/burn.jsp").forward(req, resp);
+    }
+
+    private void snapshotNow(HttpServletRequest req, HttpServletResponse resp)
+            throws IOException {
+        String projectId = Web.p(req, "projectId");
+        if (!Db.isId(projectId) || !canManage(req, projectId)) {
+            redirect(req, resp, "/progress?action=report&projectId=" + projectId,
+                    "没有权限生成快照");
+            return;
+        }
+
+        ProgressDao.saveSnapshot(projectId, Db.today());
+        LogDao.write(Web.uid(req), Web.uname(req), "ADD", "progress:" + projectId,
+                "生成进度快照：" + Db.today(), Web.ip(req));
+        redirect(req, resp, "/progress?action=report&projectId=" + projectId,
+                "今日进度快照已生成");
+    }
     private void milestones(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
         String uid = Web.uid(req);

@@ -49,6 +49,8 @@
     <a class="btn" href="<%= ctx %>/progress?action=milestones&projectId=<%= h(projectId) %>">里程碑</a>
     <a class="btn" href="<%= ctx %>/progress?action=worklogs&projectId=<%= h(projectId) %>">工时统计</a>
     <a class="btn" href="<%= ctx %>/progress?action=gantt&projectId=<%= h(projectId) %>">甘特图</a>
+    <a class="btn" href="<%= ctx %>/progress?action=report&projectId=<%= h(projectId) %>">进度报告</a>
+    <a class="btn" href="<%= ctx %>/progress?action=burn&projectId=<%= h(projectId) %>">燃尽/燃起</a>
   </div>
 </div>
 
@@ -96,7 +98,39 @@
     <div class="hint">共 <%= summary.get("total") %> 个叶子任务，已完成 <%= summary.get("done") %> 个</div>
   </div>
 </div>
-
+<%
+  List<Map<String, Object>> alerts = summary == null ? null
+          : (List<Map<String, Object>>) summary.get("alerts");
+  if (alerts == null) alerts = new ArrayList<Map<String, Object>>();
+%>
+<div class="sub" style="margin:6px 0 10px;">
+  关键路径：<%= summary.get("criticalCount") == null ? 0 : summary.get("criticalCount") %> 个任务，总工期 <%= summary.get("criticalDays") == null ? 0 : summary.get("criticalDays") %> 天
+</div>
+<% if (!alerts.isEmpty()) { %>
+<div class="card">
+  <h3>进度预警</h3>
+  <table class="grid">
+    <thead>
+    <tr><th>任务</th><th>负责人</th><th>截止日期</th><th>延期</th><th>状态</th></tr>
+    </thead>
+    <tbody>
+    <% for (Map<String, Object> a : alerts) { %>
+    <tr>
+      <td><a href="<%= ctx %>/task?action=editForm&id=<%= a.get("id") %>"><%= h(a.get("title")) %></a></td>
+      <td><%= h(a.get("assignee")) %></td>
+      <td><%= h(a.get("due_date")) %></td>
+      <td>
+        <% int od = ((Integer) a.get("overdue")).intValue(); %>
+        <%= od > 0 ? "延期 " + od + " 天" : "即将到期" %>
+      </td>
+      <td><span class="<%= taskStatusBadge(String.valueOf(a.get("status"))) %>">
+        <%= taskStatusText(String.valueOf(a.get("status"))) %></span></td>
+    </tr>
+    <% } %>
+    </tbody>
+  </table>
+</div>
+<% } %>
 <div class="card">
   <table class="grid">
     <thead>

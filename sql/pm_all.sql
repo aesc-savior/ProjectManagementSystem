@@ -1066,6 +1066,24 @@ CREATE TABLE IF NOT EXISTS `pm_worklog` (
     KEY `idx_worklog_project` (`project_id`,`work_date`),
     KEY `idx_worklog_user` (`user_id`,`work_date`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='任务工时记录';
-
+-- 项目进度每日快照
+CREATE TABLE IF NOT EXISTS `pm_progress_snapshot` (
+                                                      `id` bigint NOT NULL AUTO_INCREMENT,
+                                                      `project_id` bigint NOT NULL,
+                                                      `snap_date` date NOT NULL,
+                                                      `actual_progress` decimal(5,2) NOT NULL DEFAULT '0.00',
+    `planned_progress` decimal(5,2) NOT NULL DEFAULT '0.00',
+    `deviation` decimal(6,2) NOT NULL DEFAULT '0.00',
+    `total_tasks` int NOT NULL DEFAULT '0',
+    `done_tasks` int NOT NULL DEFAULT '0',
+    `delayed_tasks` int NOT NULL DEFAULT '0',
+    `total_hours` decimal(10,2) NOT NULL DEFAULT '0.00',
+    `done_hours` decimal(10,2) NOT NULL DEFAULT '0.00',
+    `remaining_hours` decimal(10,2) NOT NULL DEFAULT '0.00',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_progress_snapshot` (`project_id`,`snap_date`),
+    KEY `idx_progress_snapshot_date` (`snap_date`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='项目进度每日快照';
 SET FOREIGN_KEY_CHECKS = 1;
 
