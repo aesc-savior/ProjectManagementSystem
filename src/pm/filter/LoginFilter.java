@@ -40,6 +40,13 @@ public class LoginFilter implements Filter {
         HttpSession session = req.getSession(false);
         Object uid = session == null ? null : session.getAttribute("uid");
         if (uid != null && !uid.toString().trim().isEmpty()) {
+            // 模块 19：密码已过期时只允许访问账号安全页（改密）或退出
+            Object pwdExpired = session.getAttribute("pwdExpired");
+            if ("1".equals(String.valueOf(pwdExpired)) && !path.startsWith("/security")
+                    && !"/auth".equals(path)) {
+                resp.sendRedirect(ctx + "/security?action=password&force=1");
+                return;
+            }
             chain.doFilter(request, response);
         } else {
             resp.sendRedirect(ctx + "/login.jsp?error=timeout");

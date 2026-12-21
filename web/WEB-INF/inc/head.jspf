@@ -193,6 +193,9 @@
             <div class="group">系统</div>
             <% if (isAdmin) { %>
             <a class="<%= "user".equals(active) ? "active" : "" %>" href="<%= ctx %>/user?action=list">用户管理</a>
+            <a class="<%= "security".equals(active) ? "active" : "" %>" href="<%= ctx %>/security?action=policy">账号与登录安全</a>
+            <% } else { %>
+            <a class="<%= "security".equals(active) ? "active" : "" %>" href="<%= ctx %>/security?action=password">账号安全</a>
             <% } %>
             <% if (isAdmin || "PM".equals(curRole)) { %>
             <a class="<%= "log".equals(active) ? "active" : "" %>" href="<%= ctx %>/log?action=list">操作日志</a>

@@ -37,7 +37,11 @@
         <h2>操作日志</h2>
         <div class="sub">共 <b><%= total %></b> 条；登录（含失败）、增删改、审批、上传下载、支付、导出、导入都会留痕。</div>
     </div>
-    <a class="btn" href="<%= ctx %>/log?action=export<%= qs %>">导出 Excel</a>
+    <div class="flex">
+        <a class="btn" href="<%= ctx %>/log?action=export<%= qs %>">导出 Excel</a>
+        <a class="btn" href="<%= ctx %>/log?action=print<%= qs %>" target="_blank">打印</a>
+        <a class="btn" href="<%= ctx %>/log?action=stat&from=<%= q(fFrom) %>&to=<%= q(fTo) %>&fUser=<%= q(fUser) %>">统计</a>
+    </div>
 </div>
 
 <div class="card">

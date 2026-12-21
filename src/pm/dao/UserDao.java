@@ -1,6 +1,7 @@
 package pm.dao;
 
 import pm.util.PasswordUtil;
+import pm.util.SecurityUtil;
 
 import java.util.List;
 import java.util.Map;
@@ -14,8 +15,7 @@ public class UserDao {
             return null;
         }
         Map<String, String> u = Db.queryOne(
-                "select id, login_id, user_name, password, salt, role_code, dept_name, status"
-                        + " from pm_user where del_flag=0 and login_id='" + Db.esc(loginId) + "'");
+                "select * from pm_user where del_flag=0 and login_id='" + Db.esc(loginId) + "'");
         if (u == null) {
             return null;
         }
@@ -23,6 +23,11 @@ public class UserDao {
             return null;
         }
         if (!PasswordUtil.matches(password, u.get("salt"), u.get("password"))) {
+            return null;
+        }
+        // 模块 19：账号有效期 / 密码有效期（小程序账号密码绑定也走这里）
+        Map<String, String> policy = SecurityDao.policy();
+        if (SecurityDao.isAccountExpired(u, policy) || SecurityDao.isPasswordExpired(u, policy)) {
             return null;
         }
         return u;
@@ -100,14 +105,27 @@ public class UserDao {
             if (password == null || password.trim().isEmpty()) {
                 return "新增用户必须设置初始密码";
             }
+            // 模块 19：按当前密码策略校验初始密码
+            String policyError = SecurityUtil.passwordError(password, SecurityDao.policy());
+            if (policyError != null) {
+                return policyError;
+            }
             String salt = PasswordUtil.newSalt();
             String hash = PasswordUtil.hash(password.trim(), salt);
             Db.update("insert into pm_user(login_id,user_name,password,salt,role_code,dept_name,"
-                    + "phone,email,status,create_time,creator,del_flag) values('"
+                    + "phone,email,status,create_time,creator,pwd_update_time,del_flag) values('"
                     + loginId + "','" + userName + "','" + hash + "','" + salt + "','" + role + "','"
                     + dept + "','" + phone + "','" + email + "','NORMAL','"
-                    + Db.now() + "','" + Db.esc(p.get("creator")) + "',0)");
+                    + Db.now() + "','" + Db.esc(p.get("creator")) + "','" + Db.now() + "',0)");
             return null;
+        }
+
+        // 修改时密码留空表示不改；非空则先按策略校验
+        if (password != null && !password.trim().isEmpty()) {
+            String policyError = SecurityUtil.passwordError(password, SecurityDao.policy());
+            if (policyError != null) {
+                return policyError;
+            }
         }
 
         StringBuilder sql = new StringBuilder("update pm_user set");
@@ -121,6 +139,7 @@ public class UserDao {
             String hash = PasswordUtil.hash(password.trim(), salt);
             sql.append(", salt='").append(salt).append("'");
             sql.append(", password='").append(hash).append("'");
+            sql.append(", pwd_update_time='").append(Db.now()).append("'");
         }
         sql.append(" where id=").append(id);
         Db.update(sql.toString());
