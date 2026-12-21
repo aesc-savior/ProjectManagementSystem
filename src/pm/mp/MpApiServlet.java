@@ -374,8 +374,12 @@ public class MpApiServlet extends HttpServlet {
         String keyword = param(req, "keyword");
         // 可见性（PUBLIC / 项目成员 / 指定人员 / 管理员全量）由 DocDao.list 过滤，
         // 这里只做内存分页，避免为一个只读列表再造一套 SQL
-        List<Map<String, String>> rows = DocDao.list(Db.isId(projectId) ? projectId : "",
-                "", null, keyword, "", "0", uid(req), all);
+        String pid = "";
+        if (Db.isId(projectId)) {
+            pid = projectId;
+        }
+        List<Map<String, String>> rows = DocDao.list(pid, "", null, keyword, "", "0", "ALL",
+                "", "", "", "", false, uid(req), all, 1, 200);
         int page = Math.max(1, intParam(req, "page", 1));
         int size = size(req);
         int from = Math.min((page - 1) * size, rows.size());

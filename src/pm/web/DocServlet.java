@@ -24,10 +24,13 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -61,6 +64,86 @@ public class DocServlet extends HttpServlet {
         if ("downloadZip".equals(action)) { downloadZip(req, resp); return; }
         if ("preview".equals(action)) { preview(req, resp); return; }
         if ("export".equals(action)) { exportExcel(req, resp); return; }
+        //编辑框
+        if ("permissionNames".equals(action)) {
+            String id = Web.p(req, "id");
+            resp.setContentType("application/json;charset=UTF-8");
+            List<Map<String, String>> list = DocDao.permissionUsers(id);
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < list.size(); i++) {
+                Map<String, String> m = list.get(i);
+                if (i > 0) sb.append(",");
+                sb.append("{\"id\":\"").append(m.get("id")).append("\",\"name\":\"")
+                        .append(jsonEsc(m.get("name"))).append("\"}");
+            }
+            sb.append("]");
+            resp.getWriter().write(sb.toString());
+            return;
+        }
+        //编辑框
+        if ("projectMembers".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            String excludeUid = Web.p(req, "excludeUid");
+            resp.setContentType("application/json;charset=UTF-8");
+            List<Map<String, String>> list = DocDao.listProjectMembers(projectId, excludeUid);
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < list.size(); i++) {
+                Map<String, String> m = list.get(i);
+                if (i > 0) sb.append(",");
+                sb.append("{\"id\":\"").append(m.get("id")).append("\",\"name\":\"")
+                        .append(jsonEsc(m.get("user_name"))).append("\"}");
+            }
+            sb.append("]");
+            resp.getWriter().write(sb.toString());
+            return;
+        }
+        //打印移交清单
+        if ("handover".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            String taskId = Web.p(req, "taskId");
+            String status = Web.p(req, "status");
+            String keyword = Web.p(req, "keyword");
+            String ext = Web.p(req, "ext");
+            String dateFrom = Web.p(req, "dateFrom");
+            String dateTo = Web.p(req, "dateTo");
+            String hash = Web.p(req, "hash");
+            boolean removeDup = isRemoveDup(req);
+            List<Map<String, String>> rows = DocDao.handoverList(projectId, taskId, status, keyword, ext, dateFrom, dateTo, hash, removeDup, Web.uid(req), Web.isAdmin(req));
+            String projectName = "";
+            if (Db.isId(projectId)) {
+                Map<String, String> p = ProjectDao.get(projectId);
+                if (p != null) projectName = p.get("name");
+            }
+            String taskTitle = "";
+            if (Db.isId(taskId)) {
+                Map<String, String> t = Db.queryOne("select title from pm_task where id=" + taskId);
+                if (t != null) taskTitle = t.get("title");
+            }
+            req.setAttribute("rows", rows);
+            req.setAttribute("projectName", projectName);
+            req.setAttribute("taskTitle", taskTitle);
+            req.getRequestDispatcher("/doc/handover.jsp").forward(req, resp);
+            return;
+        }
+
+        //详情页展示当前筛选结果下所有文档的文档详情
+        if ("detailList".equals(action)) {
+            String projectId = Web.p(req, "projectId");
+            String taskId = Web.p(req, "taskId");
+            String status = Web.p(req, "status");
+            String keyword = Web.p(req, "keyword");
+            String orderBy = Web.p(req, "orderBy");
+            String ext = Web.p(req, "ext");
+            String uploaderScope = Web.p(req, "uploaderScope");
+            String dateFrom = Web.p(req, "dateFrom");
+            String dateTo = Web.p(req, "dateTo");
+            String hash = Web.p(req, "hash");
+            boolean removeDup = isRemoveDup(req);
+            List<Map<String, String>> rows = DocDao.detailList(projectId, taskId, status, keyword, orderBy, ext, uploaderScope, dateFrom, dateTo, hash, removeDup, Web.uid(req), Web.isAdmin(req));
+            req.setAttribute("rows", rows);
+            req.getRequestDispatcher("/doc/detailList.jsp").forward(req, resp);
+            return;
+        }
 
         //查看历史版本
         if ("history".equals(action)) {
@@ -99,15 +182,120 @@ public class DocServlet extends HttpServlet {
         String orderBy = Web.p(req, "orderBy");
         String isRecycle = Web.p(req, "isRecycle");
         if (isRecycle == null) isRecycle = "0";
+        String ext = Web.p(req, "ext");
+        String uploaderScope = Web.p(req, "uploaderScope");
+        String dateFrom = Web.p(req, "dateFrom");
+        String dateTo = Web.p(req, "dateTo");
+        String hash = Web.p(req, "hash");
+        boolean removeDup = isRemoveDup(req);
+        //回收站清理超过30天的文档
+        if ("1".equals(isRecycle)) {
+            List<Map<String, String>> expired = DocDao.purgeExpired();
+            for (int i = 0; i < expired.size(); i++) {
+                Map<String, String> e = expired.get(i);
+                LogDao.write(Web.uid(req), Web.uname(req), "DELETE", "doc:" + e.get("id"), "超30天自动彻底删除：" + e.get("name"), Web.ip(req));
+            }
+        }
 
         String uploadProjectId = Web.p(req, "uploadProjectId");
         String uploadTaskId = Web.p(req, "uploadTaskId");
 
-        List<Map<String, String>> rows = DocDao.list(projectId, taskId, status, keyword, orderBy, isRecycle, Web.uid(req), Web.isAdmin(req));
+        // 分页
+        int page = Web.i(req, "page", 1);
+        if (page < 1) page = 1;
+        int pageSize = 200;
+        long totalCount = DocDao.countDocs(projectId, taskId, status, keyword, isRecycle, ext, uploaderScope, dateFrom, dateTo, hash, removeDup, Web.uid(req), Web.isAdmin(req));
+        int totalPages = (int) ((totalCount + pageSize - 1) / pageSize);
+        if (totalPages < 1) totalPages = 1;
+        if (page > totalPages) page = totalPages;
+        List<Map<String, String>> rows = DocDao.list(projectId, taskId, status, keyword, orderBy, isRecycle, ext, uploaderScope, dateFrom, dateTo, hash, removeDup, Web.uid(req), Web.isAdmin(req), page, pageSize);
         //用条件筛选出文档
         req.setAttribute("rows", rows);
+        req.setAttribute("page", page);
+        req.setAttribute("totalPages", totalPages);
+        req.setAttribute("totalCount", totalCount);
         //根据具体用户筛选其参加的项目方便上传下拉框
         req.setAttribute("projects", ProjectDao.forSelect(Web.uid(req), Web.isAdmin(req)));
+        //统计当前筛选条件下类型分布+存储占用+文件数+重复率+最多次重复Top3的哈希
+        if (!"1".equals(isRecycle)) {
+            List<Map<String, String>> statRows = DocDao.detailList(projectId, taskId, status, keyword, orderBy, ext, uploaderScope, dateFrom, dateTo, hash, removeDup, Web.uid(req), Web.isAdmin(req));
+            Map<String, long[]> extMap = new HashMap<String, long[]>();
+            long statTotalCnt = 0;
+            long statTotalSize = 0;
+            for (int i = 0; i < statRows.size(); i++) {
+                Map<String, String> r = statRows.get(i);
+                String e = r.get("ext");
+                if (e == null || e.trim().isEmpty()) e = "未知";
+                long sz = 0;
+                try { sz = Long.parseLong(r.get("size")); } catch (Exception ex) {}
+                long[] arr = extMap.get(e);
+                if (arr == null) {
+                    arr = new long[]{0, 0};
+                    extMap.put(e, arr);
+                }
+                arr[0]++;
+                arr[1] += sz;
+                statTotalCnt++;
+                statTotalSize += sz;
+            }
+            List<Map<String, String>> extStats = new ArrayList<Map<String, String>>();
+            for (Map.Entry<String, long[]> en : extMap.entrySet()) {
+                Map<String, String> m = new HashMap<String, String>();
+                m.put("ext", en.getKey());
+                m.put("cnt", String.valueOf(en.getValue()[0]));
+                m.put("total_size", String.valueOf(en.getValue()[1]));
+                extStats.add(m);
+            }
+            java.util.Collections.sort(extStats, new java.util.Comparator<Map<String, String>>() {
+                public int compare(Map<String, String> a, Map<String, String> b) {
+                    long ca = 0, cb = 0;
+                    try { ca = Long.parseLong(a.get("cnt")); } catch (Exception e) {}
+                    try { cb = Long.parseLong(b.get("cnt")); } catch (Exception e) {}
+                    if (ca > cb) return -1;
+                    if (ca < cb) return 1;
+                    return 0;
+                }
+            });
+            req.setAttribute("extStats", extStats);
+            req.setAttribute("statTotalCnt", statTotalCnt);
+            req.setAttribute("statTotalSize", statTotalSize);
+
+            // 哈希重复统计
+            int hashFileCount = 0;
+            Set<String> distinctHash = new HashSet<String>();
+            Map<String, Integer> hashCnt = new HashMap<String, Integer>();
+            for (int i = 0; i < statRows.size(); i++) {
+                String h = statRows.get(i).get("file_hash");
+                if (h != null && !h.trim().isEmpty()) {
+                    hashFileCount++;
+                    distinctHash.add(h);
+                    Integer c = hashCnt.get(h);
+                    if (c == null) c = 0;
+                    hashCnt.put(h, c + 1);
+                }
+            }
+            int dupFiles = hashFileCount - distinctHash.size();
+            if (dupFiles < 0) dupFiles = 0;
+            int dupRate = 0;
+            if (statTotalCnt > 0) dupRate = (int) Math.round(dupFiles * 100.0 / statTotalCnt);
+            req.setAttribute("dupFiles", dupFiles);
+            req.setAttribute("dupRate", dupRate);
+            List<Map.Entry<String, Integer>> hList = new ArrayList<Map.Entry<String, Integer>>(hashCnt.entrySet());
+            java.util.Collections.sort(hList, new java.util.Comparator<Map.Entry<String, Integer>>() {
+                public int compare(Map.Entry<String, Integer> a, Map.Entry<String, Integer> b) {
+                    int c = b.getValue().compareTo(a.getValue());
+                    if (c != 0) return c;
+                    return a.getKey().compareTo(b.getKey());
+                }
+            });
+            List<String> topHashes = new ArrayList<String>();
+            for (int i = 0; i < hList.size() && topHashes.size() < 3; i++) {
+                if (hList.get(i).getValue() > 1) {
+                    topHashes.add(hList.get(i).getKey() + "(" + hList.get(i).getValue() + ")");
+                }
+            }
+            req.setAttribute("topHashes", topHashes);
+        }
 
         if ("folder".equals(action)) {
             List<Map<String, String>> treeProjects = DocDao.listTreeProjects(Web.uid(req), Web.isAdmin(req));
@@ -149,6 +337,11 @@ public class DocServlet extends HttpServlet {
         req.getRequestDispatcher("/doc/list.jsp").forward(req, resp);
     }
 
+    private boolean isRemoveDup(HttpServletRequest req) {
+        String v = Web.p(req, "removeDup");
+        return "1".equals(v) || "on".equals(v) || "true".equals(v);
+    }
+
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         req.setCharacterEncoding("UTF-8");
@@ -158,11 +351,19 @@ public class DocServlet extends HttpServlet {
         if ("upload".equals(action)) {
             upload(req, resp);
         }
+        else if ("import".equals(action)) { // 批量导入 CSV
+            importCsv(req, resp);
+        }
         else if ("delete".equals(action)) {
             Map<String, String> d = DocDao.get(Web.p(req, "id"));
             if (d != null && (Web.isAdmin(req)  //管理员、对应项目的项目经理和上传者才可以删除
                     || Web.uid(req).equals(d.get("uploader_id"))
                     || (Web.isPm(req) && ProjectDao.canManage(d.get("project_id"), Web.uid(req), Web.role(req), false)))) {
+                //附件引用：如pm_meeting/pm_weekly表有对应条目则不能删
+                if (DocDao.isReferenced(d)) {
+                    redirect(req, resp, "/doc?action=list", "该附件被会议或周报引用，不可删除");
+                    return;
+                }
                 DocDao.delete(d.get("id"));//根据id移入回收站
                 LogDao.write(Web.uid(req), Web.uname(req), "DELETE", "doc:" + d.get("id"), "移入回收站：" + d.get("name"), Web.ip(req));
 
@@ -203,11 +404,34 @@ public class DocServlet extends HttpServlet {
             if (d != null && (Web.isAdmin(req)  //管理员、对应项目的项目经理和上传者才可以编辑
                     || Web.uid(req).equals(d.get("uploader_id"))
                     || (Web.isPm(req) && ProjectDao.canManage(d.get("project_id"), Web.uid(req), Web.role(req), false)))) {
-                DocDao.updateInfo(Web.p(req, "id"), Web.p(req, "name"), Web.p(req, "description"), Web.p(req, "tags"));
-                LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "doc:" + d.get("id"), "修改文档：" + d.get("name"), Web.ip(req));
+                String id = Web.p(req, "id");
+                String newName = Web.p(req, "name");
+                String newDesc = Web.p(req, "description");
+                String newTags = Web.p(req, "tags");
+                String newVis = Web.p(req, "visibility");
+                if (!"PUBLIC".equals(newVis) && !"PROJECT".equals(newVis) && !"PRIVATE".equals(newVis)) {
+                    newVis = d.get("visibility");
+                }
+                String[] allowedUsers = null;
+                if ("PRIVATE".equals(newVis)) {
+                    allowedUsers = req.getParameterValues("allowedUsers");
+                    if (allowedUsers == null) allowedUsers = new String[0];
+                }
+                StringBuilder log = new StringBuilder("修改文档：" + d.get("name"));
+                if (!safeEq(d.get("name"), newName)) log.append("；名称：").append(d.get("name")).append("→").append(newName);
+                if (!safeEq(d.get("description"), newDesc)) log.append("；说明：").append(d.get("description")).append("→").append(newDesc);
+                if (!safeEq(d.get("tags"), newTags)) log.append("；标签：").append(d.get("tags")).append("→").append(newTags);
+                if (!safeEq(d.get("visibility"), newVis)) {
+                    log.append("；可见范围：").append(visText(d.get("visibility"))).append("→").append(visText(newVis));
+                }
+                if ("PRIVATE".equals(newVis) && allowedUsers != null) {
+                    log.append("；指定人员已更新");
+                }
+                DocDao.updateInfo(id, newName, newDesc, newTags, newVis, allowedUsers);
+                LogDao.write(Web.uid(req), Web.uname(req), "UPDATE", "doc:" + id, log.toString(), Web.ip(req));
 
                 if ("1".equals(Web.p(req, "returnHistory"))) {
-                    redirect(req, resp, "/doc?action=history&id=" + d.get("id"), "文档信息已更新");
+                    redirect(req, resp, "/doc?action=history&id=" + id, "文档信息已更新");
                 } else {
                     redirect(req, resp, "/doc?action=list", "文档信息已更新");
                 }
@@ -232,7 +456,220 @@ public class DocServlet extends HttpServlet {
             resp.sendRedirect(contextPath + "/doc?action=list");
         }
     }
+    private boolean safeEq(String a, String b) {
+        if (a == null) a = "";
+        if (b == null) b = "";
+        return a.equals(b);
+    }
+    private String visText(String v) {
+        if ("PUBLIC".equals(v)) return "公开";
+        if ("PROJECT".equals(v)) return "项目成员可见";
+        if ("PRIVATE".equals(v)) return "仅指定人员";
+        return v == null ? "" : v;
+    }
 
+    private String jsonEsc(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+    private String sha256(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                md.update(buf, 0, len);
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < digest.length; i++) {
+                sb.append(String.format("%02x", digest[i]));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    //批量导入CSV（固定13列）
+    private void importCsv(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        List<Map<String, String>> results = new ArrayList<Map<String, String>>();
+        int total = 0, okCount = 0, failCount = 0;
+        try {
+            Part part = req.getPart("file");
+            String submitted = part == null ? null : part.getSubmittedFileName();
+            if (submitted == null || submitted.trim().isEmpty() || part.getSize() == 0) {
+                redirect(req, resp, "/doc?action=list", "请选择要导入的 CSV 文件");
+                return;
+            }
+            if (!submitted.toLowerCase().endsWith(".csv")) {
+                redirect(req, resp, "/doc?action=list", "只支持 CSV 文件");
+                return;
+            }
+            List<List<String>> csv = readCsv(part.getInputStream());
+            if (csv.isEmpty()) {
+                redirect(req, resp, "/doc?action=list", "CSV 为空");
+                return;
+            }
+            List<String> header = csv.get(0);
+            String[] expect = {"项目编号","项目名称","任务标题","文档名称","文件路径","说明","标签","可见范围","指定人员","大小(KB)","上传人","上传者ID","上传时间"};
+            boolean headerOk = header.size() == expect.length;
+            for (int i = 0; headerOk && i < expect.length; i++) {
+                String h = header.get(i);
+                if (i == 0 && h != null) h = h.replace("\ufeff", "");
+                if (!expect[i].equals(h == null ? "" : h.trim())) headerOk = false;
+            }
+            if (!headerOk) {
+                redirect(req, resp, "/doc?action=list", "CSV 表头不符合模板（需固定13列）");
+                return;
+            }
+            for (int i = 1; i < csv.size(); i++) {
+                List<String> row = csv.get(i);
+                boolean blank = true;
+                for (String v : row) { if (v != null && !v.trim().isEmpty()) { blank = false; break; } }
+                if (blank) continue;
+                total++;
+                Map<String, String> r = new HashMap<String, String>();
+                r.put("rowNo", String.valueOf(i + 1));
+                String projectNo = col(row, 0);
+                String projectName = col(row, 1);
+                String taskTitle = col(row, 2);
+                String docName = col(row, 3);
+                String filePath = col(row, 4);
+                String desc = col(row, 5);
+                String tags = col(row, 6);
+                String visRaw = col(row, 7);
+                String allowedNamesRaw = col(row, 8);
+                String uploaderId = col(row, 11);
+                if (uploaderId.isEmpty() || !Db.isId(uploaderId)) {
+                    r.put("status","失败"); r.put("reason","上传者ID为空或非法"); results.add(r); failCount++; continue;
+                }
+                Map<String, String> userRow = Db.queryOne("select * from pm_user where id=" + uploaderId);
+                if (userRow == null) {
+                    r.put("status","失败"); r.put("reason","上传者不存在：" + uploaderId); results.add(r); failCount++; continue;
+                }
+                String roleVal = userRow.get("role");
+                if (roleVal == null || roleVal.trim().isEmpty()) roleVal = userRow.get("role_code");
+                boolean uploaderAdmin = "ADMIN".equals(roleVal);
+                String vis = "PROJECT";
+                if ("PUBLIC".equals(visRaw) || "公开".equals(visRaw)) vis = "PUBLIC";
+                else if ("PRIVATE".equals(visRaw) || "仅指定人员".equals(visRaw) || "仅指定人员可见".equals(visRaw)) vis = "PRIVATE";
+                else if ("PROJECT".equals(visRaw) || "项目成员".equals(visRaw) || "项目成员可见".equals(visRaw) || visRaw.isEmpty()) vis = "PROJECT";
+                else { r.put("status","失败"); r.put("reason","可见范围不合法：" + visRaw); results.add(r); failCount++; continue; }
+                if (docName.isEmpty()) { r.put("status","失败"); r.put("reason","文档名称为空"); results.add(r); failCount++; continue; }
+                if (filePath.isEmpty()) { r.put("status","失败"); r.put("reason","文件路径为空"); results.add(r); failCount++; continue; }
+                File file = new File(filePath);
+                if (!file.exists()) { r.put("status","失败"); r.put("reason","文件不存在：" + filePath); results.add(r); failCount++; continue; }
+                Map<String, String> project = DocDao.findProject(projectNo, projectName);
+                if (project == null) { r.put("status","失败"); r.put("reason","项目不存在（编号/名称都没匹配到）"); results.add(r); failCount++; continue; }
+                String projectId = project.get("id");
+                if (!ProjectDao.canView(projectId, uploaderId, uploaderAdmin)) {
+                    r.put("status","失败"); r.put("reason","上传者无该项目权限"); results.add(r); failCount++; continue;
+                }
+                String taskId = "0";
+                if (!taskTitle.isEmpty() && !"不关联".equals(taskTitle)) {
+                    Map<String, String> task = DocDao.findTask(projectId, taskTitle);
+                    if (task == null) { r.put("status","失败"); r.put("reason","任务不存在：" + taskTitle); results.add(r); failCount++; continue; }
+                    taskId = task.get("id");
+                }
+                String ext = "";
+                int dot = docName.lastIndexOf('.');
+                if (dot > -1) ext = docName.substring(dot + 1).toLowerCase();
+                String fileHash = sha256(file);
+                DocDao.add(projectId, taskId, docName, ext, file.length(), filePath, vis, uploaderId, desc, tags, fileHash);
+                if ("PRIVATE".equals(vis)) {
+                    String[] names = allowedNamesRaw.split("[,、，]");
+                    if (names.length > 0) {
+                        Map<String, String> latestDoc = Db.queryOne("select id from pm_doc order by id desc limit 1");
+                        String docId = latestDoc.get("id");
+                        for (int ni = 0; ni < names.length; ni++) {
+                            String un = names[ni].trim();
+                            if (un.isEmpty()) continue;
+                            Map<String, String> u = DocDao.findUserByName(un);
+                            if (u != null) {
+                                Db.update("insert ignore into pm_doc_permission(doc_id,user_id) values(" + docId + "," + u.get("id") + ")");
+                            }
+                        }
+                    }
+                }
+                r.put("status","成功");
+                r.put("reason","");
+                results.add(r);
+                okCount++;
+            }
+            LogDao.write(Web.uid(req), Web.uname(req), "IMPORT", "doc:import",
+                    "批量导入文档：共" + total + "条，成功" + okCount + "，失败" + failCount, Web.ip(req));
+        } catch (Exception e) {
+            redirect(req, resp, "/doc?action=list", "导入失败：" + e.getMessage());
+            return;
+        }
+        req.setAttribute("importResults", results);
+        req.setAttribute("importTotal", total);
+        req.setAttribute("importOk", okCount);
+        req.setAttribute("importFail", failCount);
+        try {
+            req.getRequestDispatcher("/doc/importResult.jsp").forward(req, resp);
+        } catch (ServletException e) {
+            throw new IOException(e);
+        }
+    }
+    private String col(List<String> row, int idx) {
+        if (row == null || idx >= row.size() || row.get(idx) == null) return "";
+        return row.get(idx).trim();
+    }
+    private List<List<String>> readCsv(InputStream in) throws IOException {
+        List<List<String>> rows = new ArrayList<List<String>>();
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, Charset.forName("UTF-8")));
+        StringBuilder cur = new StringBuilder();
+        List<String> row = new ArrayList<String>();
+        boolean inQuote = false;
+        boolean first = true;
+        int ch;
+        while ((ch = br.read()) != -1) {
+            char c = (char) ch;
+            if (first) {
+                first = false;
+                if (c == '\ufeff') continue;
+            }
+            if (inQuote) {
+                if (c == '"') {
+                    br.mark(1);
+                    int next = br.read();
+                    if (next == '"') {
+                        cur.append('"');
+                    } else {
+                        inQuote = false;
+                        if (next != -1) br.reset();
+                    }
+                } else {
+                    cur.append(c);
+                }
+            } else {
+                if (c == '"') {
+                    inQuote = true;
+                } else if (c == ',') {
+                    row.add(cur.toString());
+                    cur.setLength(0);
+                } else if (c == '\n') {
+                    row.add(cur.toString());
+                    cur.setLength(0);
+                    rows.add(row);
+                    row = new ArrayList<String>();
+                } else if (c == '\r') {
+                    // 忽略
+                } else {
+                    cur.append(c);
+                }
+            }
+        }
+        if (cur.length() > 0 || !row.isEmpty()) {
+            row.add(cur.toString());
+            rows.add(row);
+        }
+        br.close();
+        return rows;
+    }
     private void upload(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String contextPath = req.getContextPath();
         String projectId = Web.p(req, "projectId");
@@ -267,7 +704,6 @@ public class DocServlet extends HttpServlet {
                 redirect(req, resp, "/doc?action=list&uploadProjectId=" + projectId, "不支持的文件类型：" + ext);
                 return;
             }
-
             //暂存入临时文件夹\pm-upload方便读取
             String dir = Conf.get("pm.upload.dir", "PM_UPLOAD_DIR", System.getProperty("java.io.tmpdir") + File.separator + "pm-upload");
             File folder = new File(dir);
@@ -280,12 +716,12 @@ public class DocServlet extends HttpServlet {
                 byte[] buf = new byte[8192]; int len;
                 while ((len = in.read(buf)) != -1) out.write(buf, 0, len);
             }
-
-            //写入数据库
+            //写入数据库（计算hash）
             String taskId = Web.p(req, "taskId");
+            String fileHash = sha256(target);
             DocDao.add(projectId, taskId, submitted, ext, part.getSize(),
                     target.getAbsolutePath(), Web.p(req, "visibility"), Web.uid(req),
-                    Web.p(req, "description"), Web.p(req, "tags"));
+                    Web.p(req, "description"), Web.p(req, "tags"), fileHash);
 
             String[] allowedUsers = req.getParameterValues("allowedUsers");//指定人员
             if ("PRIVATE".equals(Web.p(req, "visibility"))) {//如果设置为只供指定人员看
@@ -293,7 +729,6 @@ public class DocServlet extends HttpServlet {
                 Map<String, String> latestDoc = Db.queryOne("select id from pm_doc order by id desc limit 1");
                 DocDao.addPermissions(latestDoc.get("id"), allowedUsers);
             }
-
             //调用写日志
             LogDao.write(Web.uid(req), Web.uname(req), "UPLOAD", "project:" + projectId, "上传：" + submitted, Web.ip(req));
             //上传结果提示
@@ -322,8 +757,7 @@ public class DocServlet extends HttpServlet {
         }
         LogDao.write(Web.uid(req), Web.uname(req), "DOWNLOAD", "doc:" + d.get("id"), "下载：" + d.get("name"), Web.ip(req));
     }
-
-    //打包下载
+    //打包下载（附清单.csv）
     private void downloadZip(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String ids = Web.p(req, "ids");//获取的需要打包的文档ID是一个用逗号分隔的字符串
 
@@ -336,6 +770,10 @@ public class DocServlet extends HttpServlet {
         resp.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + encodedName);
         ZipOutputStream outZip = new ZipOutputStream(resp.getOutputStream(), Charset.forName("UTF-8"));
         try {
+            StringBuilder csv = new StringBuilder();
+            csv.append('\ufeff');
+            csv.append("项目编号,项目名称,任务标题,文档名称,文件路径,说明,标签,上传者,上传时间\r\n");
+            Set<String> usedNames = new HashSet<String>();
             String[] idArray = ids.split(",");//提取出用逗号分割的各个id
             for (int i = 0; i < idArray.length; i++) {//依次放入压缩包
                 String id = idArray[i];
@@ -343,15 +781,58 @@ public class DocServlet extends HttpServlet {
                 if (d != null && canAccess(d, req)) {//权限校验
                     File file = new File(d.get("path"));
                     if (file.exists()) {
-                        outZip.putNextEntry(new ZipEntry(d.get("name")));//在压缩包中创建同名文档
+                        String entryName = d.get("name");
+                        if (usedNames.contains(entryName)) {
+                            int dot = entryName.lastIndexOf('.');
+                            String base = dot > -1 ? entryName.substring(0, dot) : entryName;
+                            String suffix = dot > -1 ? entryName.substring(dot) : "";
+                            String candidate = base + "_" + d.get("id") + suffix;
+                            int n = 1;
+                            while (usedNames.contains(candidate)) {
+                                candidate = base + "_" + d.get("id") + "_" + n + suffix;
+                                n++;
+                            }
+                            entryName = candidate;
+                        }
+                        usedNames.add(entryName);
+                        outZip.putNextEntry(new ZipEntry(entryName));//在压缩包中创建同名文档
                         try (FileInputStream inZip = new FileInputStream(file)) {//写入压缩包
                             byte[] buf = new byte[8192]; int len;
                             while ((len = inZip.read(buf)) != -1) outZip.write(buf, 0, len);
                         }
                         outZip.closeEntry();
+                        //清单
+                        String projectNo = "";
+                        if (Db.isId(d.get("project_id"))) {
+                            Map<String, String> p = Db.queryOne("select project_no from pm_project where id=" + d.get("project_id"));
+                            if (p != null && p.get("project_no") != null) projectNo = p.get("project_no");
+                        }
+                        String taskTitle = "";
+                        if (Db.isId(d.get("task_id")) && !"0".equals(d.get("task_id"))) {
+                            Map<String, String> t = Db.queryOne("select title from pm_task where id=" + d.get("task_id"));
+                            if (t != null && t.get("title") != null) taskTitle = t.get("title");
+                        }
+                        csv.append(csvCell(projectNo)).append(",")
+                                .append(csvCell(d.get("project_name"))).append(",")
+                                .append(csvCell(taskTitle)).append(",")
+                                .append(csvCell(d.get("name"))).append(",")
+                                .append(csvCell(entryName)).append(",")
+                                .append(csvCell(d.get("description"))).append(",")
+                                .append(csvCell(d.get("tags"))).append(",")
+                                .append(csvCell(d.get("uploader"))).append(",")
+                                .append(csvCell(d.get("create_time"))).append("\r\n");
                     }
                 }
             }
+            String listName = "清单.csv";
+            int ln = 1;
+            while (usedNames.contains(listName)) {
+                listName = "清单(" + ln + ").csv";
+                ln++;
+            }
+            outZip.putNextEntry(new ZipEntry(listName));
+            outZip.write(csv.toString().getBytes("UTF-8"));
+            outZip.closeEntry();
         } finally {
             outZip.close();
         }
@@ -755,15 +1236,25 @@ public class DocServlet extends HttpServlet {
                 || ("PROJECT".equals(visibility) && ProjectDao.canView(d.get("project_id"), Web.uid(req), Web.isAdmin(req)))
                 || ("PRIVATE".equals(visibility) && DocDao.hasPermission(d.get("id"), Web.uid(req)));
     }
-
-    //导出搜索到的文档列表，以csv格式
+    //导出搜索到的文档列表，以csv格式（固定13列）
     private void exportExcel(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-        List<Map<String, String>> rows = DocDao.list(Web.p(req, "projectId"), Web.p(req, "taskId"), Web.p(req, "status"), Web.p(req, "keyword"), "id_desc", "0", Web.uid(req), Web.isAdmin(req));
-        resp.setContentType("application/vnd.ms-excel;charset=UTF-8");
+        String projectId = Web.p(req, "projectId");
+        String taskId = Web.p(req, "taskId");
+        String status = Web.p(req, "status");
+        String keyword = Web.p(req, "keyword");
+        String ext = Web.p(req, "ext");
+        String uploaderScope = Web.p(req, "uploaderScope");
+        String dateFrom = Web.p(req, "dateFrom");
+        String dateTo = Web.p(req, "dateTo");
+        String hash = Web.p(req, "hash");
+        boolean removeDup = isRemoveDup(req);
+        String orderBy = Web.p(req, "orderBy");
+        List<Map<String, String>> rows = DocDao.exportList(projectId, taskId, status, keyword, orderBy, ext, uploaderScope, dateFrom, dateTo, hash, removeDup, Web.uid(req), Web.isAdmin(req));
+        resp.setContentType("text/csv;charset=UTF-8");
         resp.setHeader("Content-Disposition", "attachment; filename=doc_list.csv");
         PrintWriter out = resp.getWriter();
         out.write('\ufeff');//UTF-8的BOM标记
-        out.println("文件名,所属项目,上传人,大小(KB),上传时间,说明,标签");//表头
+        out.println("项目编号,项目名称,任务标题,文档名称,文件路径,说明,标签,可见范围,指定人员,大小(KB),上传人,上传者ID,上传时间");//表头
         for (int i = 0; i < rows.size(); i++) {//逐行(逐个文档)
             Map<String, String> r = rows.get(i);
             long size = 0;//文档大小
@@ -779,18 +1270,44 @@ public class DocServlet extends HttpServlet {
             if (r.get("tags") != null) {
                 tags = r.get("tags");
             }
-
-            out.println(r.get("name") + ","
-                    + r.get("project_name") + ","
-                    + r.get("uploader") + ","
+            String projectNo = "";
+            if (Db.isId(r.get("project_id"))) {
+                Map<String, String> p = Db.queryOne("select project_no from pm_project where id=" + r.get("project_id"));
+                if (p != null && p.get("project_no") != null) projectNo = p.get("project_no");
+            }
+            String taskTitle = "";
+            if (Db.isId(r.get("task_id")) && !"0".equals(r.get("task_id"))) {
+                Map<String, String> t = Db.queryOne("select title from pm_task where id=" + r.get("task_id"));
+                if (t != null && t.get("title") != null) taskTitle = t.get("title");
+            }
+            String permNames = "";
+            if ("PRIVATE".equals(r.get("visibility")) && r.get("perm_names") != null) {
+                permNames = r.get("perm_names");
+            }
+            out.println(csvCell(projectNo) + ","
+                    + csvCell(r.get("project_name")) + ","
+                    + csvCell(taskTitle) + ","
+                    + csvCell(r.get("name")) + ","
+                    + csvCell(r.get("path")) + ","
+                    + csvCell(description) + ","
+                    + csvCell(tags) + ","
+                    + csvCell(r.get("visibility")) + ","
+                    + csvCell(permNames) + ","
                     + String.format("%.1f", size / 1024.0) + ","//单位：KB
-                    + r.get("create_time") + ","
-                    + description + ","
-                    + tags);
+                    + csvCell(r.get("uploader")) + ","
+                    + csvCell(r.get("uploader_id")) + ","
+                    + csvCell(r.get("create_time")));
         }
         out.flush();
     }
-
+    //CSV转义
+    private String csvCell(String s) {
+        if (s == null) return "";
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
     private void redirect(HttpServletRequest req, HttpServletResponse resp, String path, String msg) throws IOException {
         String a = "?";
         if (path.contains("?")) {
@@ -798,8 +1315,7 @@ public class DocServlet extends HttpServlet {
         }
         String encodedMsg = URLEncoder.encode(msg, "UTF-8");//提示编码为中午防止乱码
         String fullUrl = req.getContextPath() + path + a + "msg=" + encodedMsg;//根目录+路径+提示文字
-
-        // 如果权限不足，弹窗提示并跳转
+        //权限不足则跳转
         if (msg != null && msg.contains("权限不足")) {
             resp.setContentType("text/html;charset=UTF-8");
             PrintWriter out = resp.getWriter();
