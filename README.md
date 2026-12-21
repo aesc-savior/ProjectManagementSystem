@@ -40,6 +40,7 @@
 | 合同 | 台账建档/编辑、付款计划、登记付款、变更（版本递增）、归档/作废、到期提醒、CSV 导出与打印 | PM-068～PM-072 |
 | 统计 | 项目/任务/周报状态分布、任务完成率、预算、未缴罚款、近 6 个月新增项目 | PM-088～PM-097 |
 | 用户 | 增删改查、启停、重置密码（ADMIN） | PM-098～PM-099 |
+| 账号与登录安全 | 密码策略/账号有效期/登录白名单（可改字段白名单 + 留痕）、登录明细（设备、IP、地点、失败原因、历史会话）、登录统计（活跃账号数、登录失败率、异地登录次数）、账号开通回执单（含初始密码信封栏）、本人修改密码与密码过期强制改密 | PM-243～PM-246 |
 | 日志 | 登录、增删改、提交、审批、上传下载、支付留痕，可按动作/关键词筛 | PM-104 |
 | 第三方接口 | `GET /api/projects?status=&type=`、`GET /api/projects/{id}`、`DELETE /api/projects/{id}`，Bearer Token | PM-109 |
 
@@ -56,6 +57,7 @@ ProjectManagementSystem
 │  ├─ pm_v2_weekly.sql             增量：周报附件与审核字段、站内提醒表
 │  ├─ upgrade_weekly_progress.sql  增量：周报「本周累计完成度」列 + 联合索引（幂等）
 │  ├─ upgrade_asset_contract.sql   增量：资产与合同建表 + 幂等演示数据
+│  ├─ upgrade_module19.sql         增量：模块 19 安全策略/登录明细/安全留痕表 + 用户安全字段
 │  └─ upgrade_*.sql                其余按模块的增量脚本，均可重复执行
 ├─ src/pm/
 │  ├─ dao/                        Db / UserDao / ProjectDao / TaskDao / TaskCommentDao / TaskDependencyDao /
@@ -68,6 +70,7 @@ ProjectManagementSystem
 │                                 Approval / Fine / Asset / Contract / Stat / User / Log / Remind / Api / Attachment
 ├─ web/
 │  ├─ login.jsp  index.jsp  home/index.jsp
+│  ├─ WEB-INF/security/            模块 19 页面（策略、登录明细、统计、账号回执、修改密码）
 │  ├─ project/  task/  weekly/  doc/  notice/  meeting/  discussion/  todo/
 │  ├─ approval/  fine/  asset/  contract/  stat/  user/  log/  remind/
 │  ├─ WEB-INF/web.xml             过滤器 + 17 个 Servlet 映射 + listener + multipart
@@ -79,6 +82,7 @@ ProjectManagementSystem
 ├─ miniprogram/                   微信小程序端（登录/项目/任务/周报/审批/罚款/公告/消息/我的）
 ├─ docs/
 │  ├─ asset-contract.md           资产与合同模块增量接入说明
+│  ├─ security-login.md           账号与登录安全模块（模块 19）说明
 │  └─ mp-api.md                   小程序接口说明
 └─ 项目管理系统-需求规格说明书（V1.0）.docx
    项目管理系统-功能清单台账.xlsx
@@ -123,6 +127,19 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_asset_contract.sql
 侧边栏「工作区」已加入「资产与合同」入口（复用 `head.jspf` 的 `active` 高亮），进入后为资产台账，页内可切换至合同台账；也可直接访问 `/asset?action=list` 与 `/contract?action=list`，
 详见 `docs/asset-contract.md`。
 
+**启用账号与登录安全（模块 19，PM-243～PM-246）**：再执行增量脚本（幂等，可重复执行）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_module19.sql
+```
+
+它给 `pm_user` 增加账号有效期、最近改密时间、最近登录信息列，新建 `pm_security_policy`（安全策略单例）、
+`pm_login_log`（登录明细与会话）、`pm_security_audit`（变更留痕）三张表，并把默认策略初始化为与升级前兼容
+（最小长度 6、无复杂度要求、密码/账号默认不自动过期、登录白名单为空）。已有数据不删除；若库名不是 `pm`，先改脚本首行 `USE`。
+`SecurityServlet` 用 `@WebServlet("/security")` 注册，无需改 `web.xml`；管理员侧边栏「系统」下出现「账号与登录安全」，
+其他角色显示「账号安全」。登录入口、用户新增/改密/导入会把密码策略与账号有效期真正落到校验上，
+策略、白名单、账号有效期、改密与回执打印都会写入安全留痕。详见 `docs/security-login.md`。
+
 ### 2. 数据库连接（推荐用配置文件，别用 -D 参数）
 
 配置写在 **`src/pm-local.properties`**（构建后进 `WEB-INF/classes`，随应用一起加载），无需改代码：
@@ -134,6 +151,8 @@ pm.db.password=你的密码
 pm.upload.dir=D:/pm-upload
 pm.api.token=pm-demo-token
 #pm.wechat.webhook=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=你的key
+# 只有部署在可信反向代理后面才开启；开启后采信 X-Forwarded-For / X-Real-IP / X-Geo-Location
+#pm.trust.proxy=true
 ```
 
 取值优先级：`-D` 参数 ＞ 环境变量（`PM_DB_PASSWORD` 等）＞ `pm-local.properties` ＞ 代码默认值。
@@ -203,6 +222,9 @@ curl -X DELETE -H "Authorization: Bearer pm-demo-token" \
 - 甘特图、个人/团队驾驶舱尚未实现；
 - 资产与合同模块已从侧边栏「工作区」进入，页内可切换资产台账与合同台账（详见 `docs/asset-contract.md`）；
 - 微信支付、订阅消息为模拟，未接入真实商户号/AppID；
+- 登录地点默认只区分本机/内网/公网（未解析），未接入外部 IP 地理库；只有在反向代理透传且配置 `pm.trust.proxy=true` 时才采信 `X-Geo-Location`；
+- 账号开通回执的初始密码信封栏由经办人现场填写后密封，系统只保存加盐摘要、不回显明文；
+- 小程序账号密码绑定会执行账号/密码有效期校验，但小程序登录不计入 PC 端登录明细与统计；
 - 项目完成度依赖人工填报，系统只能校验取值范围与提交完整性，不能验证真实性，需结合任务完成率偏差判断；
 - SQL 为字符串拼接（课程项目风格），生产应改 PreparedStatement；
 - 上传目录默认在系统临时目录，正式部署请设置 `-Dpm.upload.dir`；

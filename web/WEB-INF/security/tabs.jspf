@@ -1,0 +1,16 @@
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<%-- 模块 19 顶部页签；包含本文件前需先定义 String secTab = "policy|logins|stats|receipts|password"; --%>
+<div class="flex" style="margin-bottom:14px">
+    <% if (isAdmin) { %>
+    <a class="btn <%= "policy".equals(secTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/security?action=policy">安全策略</a>
+    <a class="btn <%= "logins".equals(secTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/security?action=logins">登录明细</a>
+    <a class="btn <%= "stats".equals(secTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/security?action=stats">登录统计</a>
+    <a class="btn <%= "receipts".equals(secTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/security?action=receipts">账号回执</a>
+    <% } %>
+    <a class="btn <%= "password".equals(secTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/security?action=password">修改密码</a>
+</div>

@@ -14,6 +14,9 @@ USE pm;
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS pm_security_audit;
+DROP TABLE IF EXISTS pm_login_log;
+DROP TABLE IF EXISTS pm_security_policy;
 DROP TABLE IF EXISTS pm_discussion_reply;
 DROP TABLE IF EXISTS pm_discussion;
 DROP TABLE IF EXISTS pm_task_comment_mention;
@@ -55,9 +58,79 @@ CREATE TABLE pm_user (
                          create_time  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
                          creator      VARCHAR(64)  DEFAULT NULL,
                          del_flag     TINYINT      NOT NULL DEFAULT 0,
+                         expire_time  DATETIME     DEFAULT NULL COMMENT '账号有效期至（空=按安全策略默认）',
+                         pwd_update_time DATETIME  DEFAULT NULL COMMENT '最近一次修改密码时间',
+                         last_login_time DATETIME  DEFAULT NULL COMMENT '最近一次成功登录时间',
+                         last_login_ip VARCHAR(64) DEFAULT NULL COMMENT '最近一次成功登录 IP',
+                         last_login_location VARCHAR(128) DEFAULT NULL COMMENT '最近一次成功登录地点',
+                         last_login_device VARCHAR(255) DEFAULT NULL COMMENT '最近一次成功登录设备',
                          PRIMARY KEY (id),
                          UNIQUE KEY uk_login_id (login_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户';
+
+-- ---------------------------------------------------------------------
+-- 模块 19：账号与登录安全（PM-243 ~ PM-246）
+-- ---------------------------------------------------------------------
+CREATE TABLE pm_security_policy (
+    id                   TINYINT      NOT NULL,
+    password_min_length  INT          NOT NULL DEFAULT 6 COMMENT '密码最小长度 6~64',
+    require_upper        TINYINT      NOT NULL DEFAULT 0 COMMENT '必须含大写字母',
+    require_lower        TINYINT      NOT NULL DEFAULT 0 COMMENT '必须含小写字母',
+    require_digit        TINYINT      NOT NULL DEFAULT 0 COMMENT '必须含数字',
+    require_special      TINYINT      NOT NULL DEFAULT 0 COMMENT '必须含特殊字符（非字母数字）',
+    password_expire_days INT          NOT NULL DEFAULT 0 COMMENT '密码有效期（天），0=永不过期',
+    account_valid_days   INT          NOT NULL DEFAULT 0 COMMENT '账号默认有效期（天），0=永久',
+    login_whitelist      TEXT         NULL COMMENT '登录白名单，每行一个 IP / 通配 / CIDR；空=不限制',
+    update_time          DATETIME     DEFAULT NULL,
+    update_by            VARCHAR(64)  DEFAULT NULL,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账号与登录安全策略';
+
+INSERT INTO pm_security_policy
+    (id, password_min_length, require_upper, require_lower, require_digit, require_special,
+     password_expire_days, account_valid_days, login_whitelist, update_time, update_by)
+VALUES (1, 6, 0, 0, 0, 0, 0, 0, '', NOW(), 'system');
+
+CREATE TABLE pm_login_log (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    user_id       BIGINT       NOT NULL DEFAULT 0 COMMENT '账号ID，账号不存在时为 0',
+    login_id      VARCHAR(64)  DEFAULT NULL COMMENT '尝试登录的账号',
+    user_name     VARCHAR(64)  DEFAULT NULL COMMENT '姓名',
+    login_time    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    login_ip      VARCHAR(64)  DEFAULT NULL,
+    location      VARCHAR(128) DEFAULT NULL COMMENT '登录地点',
+    device        VARCHAR(255) DEFAULT NULL COMMENT '设备摘要',
+    browser       VARCHAR(64)  DEFAULT NULL,
+    os            VARCHAR(64)  DEFAULT NULL,
+    user_agent    VARCHAR(512) DEFAULT NULL,
+    session_id    VARCHAR(128) DEFAULT NULL,
+    result        VARCHAR(16)  NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS/FAILED',
+    fail_reason   VARCHAR(255) DEFAULT NULL,
+    remote_login  TINYINT      NOT NULL DEFAULT 0 COMMENT '1=与上次成功登录 IP 不同',
+    logout_time   DATETIME     DEFAULT NULL,
+    logout_type   VARCHAR(16)  DEFAULT NULL COMMENT 'LOGOUT',
+    PRIMARY KEY (id),
+    KEY idx_login_user (user_id, login_time),
+    KEY idx_login_time (login_time),
+    KEY idx_login_result (result),
+    KEY idx_login_session (session_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录明细与会话';
+
+CREATE TABLE pm_security_audit (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    operator_id   BIGINT       NOT NULL DEFAULT 0,
+    operator_name VARCHAR(64)  DEFAULT NULL,
+    action        VARCHAR(32)  NOT NULL COMMENT 'POLICY_UPDATE/ACCOUNT_EXPIRE/PASSWORD_CHANGE/RECEIPT_PRINT',
+    target        VARCHAR(128) DEFAULT NULL,
+    before_value  TEXT         NULL,
+    after_value   TEXT         NULL,
+    detail        VARCHAR(500) DEFAULT NULL,
+    ip            VARCHAR(64)  DEFAULT NULL,
+    create_time   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_audit_time (create_time),
+    KEY idx_audit_action (action)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账号与登录安全变更留痕';
 
 -- ---------------------------------------------------------------------
 -- 项目
@@ -488,6 +561,9 @@ INSERT INTO pm_user (login_id, user_name, password, salt, role_code, dept_name, 
                                                                                                                    ('pm',     '张项目经理', 'e87dc75aa7987df6b08b2b53381cb584', '3b7e1d9c5a2f4068', 'PM',     '项目管理部', '13800000002', 'pm@example.com',     'NORMAL', 'system'),
                                                                                                                    ('member', '李四',       '599c96f0abd6e9d8c1737cb086decf5d', '6c1f8e3a9b5d2074', 'MEMBER', '研发部',   '13800000003', 'member@example.com', 'NORMAL', 'system'),
                                                                                                                    ('viewer', '王五',       '6a08c8d70e09d5cc6300960b60b7ebae', 'a1b2c3d4e5f60718', 'VIEWER', '客户成功部', '13800000004', 'viewer@example.com', 'NORMAL', 'system');
+
+-- 模块 19：历史账号以建号时间作为初始改密时间
+UPDATE pm_user SET pwd_update_time = create_time WHERE pwd_update_time IS NULL;
 
 INSERT INTO pm_project (project_no, name, project_type, priority, status, start_date, end_date, owner_id, budget, dept_name, description, creator) VALUES
                                                                                                                                                        ('PM-2026-0001', '官网改版项目',     'RND',     'HIGH', 'RUNNING',  '2026-09-01', '2026-12-31', 2, 200000.00, '研发部',   '官网视觉与信息架构重做，含 PC 与移动端', '张项目经理'),

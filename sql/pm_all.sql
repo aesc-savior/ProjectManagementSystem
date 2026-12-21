@@ -1085,5 +1085,79 @@ CREATE TABLE IF NOT EXISTS `pm_progress_snapshot` (
     UNIQUE KEY `uk_progress_snapshot` (`project_id`,`snap_date`),
     KEY `idx_progress_snapshot_date` (`snap_date`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='项目进度每日快照';
+-- ---------------------------------------------------------------------
+-- 模块 19：账号与登录安全（PM-243 ~ PM-246）
+-- ---------------------------------------------------------------------
+ALTER TABLE `pm_user`
+    ADD COLUMN `expire_time` datetime DEFAULT NULL COMMENT '账号有效期至（空=按安全策略默认）',
+    ADD COLUMN `pwd_update_time` datetime DEFAULT NULL COMMENT '最近一次修改密码时间',
+    ADD COLUMN `last_login_time` datetime DEFAULT NULL COMMENT '最近一次成功登录时间',
+    ADD COLUMN `last_login_ip` varchar(64) DEFAULT NULL COMMENT '最近一次成功登录 IP',
+    ADD COLUMN `last_login_location` varchar(128) DEFAULT NULL COMMENT '最近一次成功登录地点',
+    ADD COLUMN `last_login_device` varchar(255) DEFAULT NULL COMMENT '最近一次成功登录设备';
+
+UPDATE `pm_user` SET `pwd_update_time` = `create_time` WHERE `pwd_update_time` IS NULL;
+
+CREATE TABLE IF NOT EXISTS `pm_security_policy` (
+    `id` tinyint NOT NULL,
+    `password_min_length` int NOT NULL DEFAULT '6' COMMENT '密码最小长度 6~64',
+    `require_upper` tinyint NOT NULL DEFAULT '0' COMMENT '必须含大写字母',
+    `require_lower` tinyint NOT NULL DEFAULT '0' COMMENT '必须含小写字母',
+    `require_digit` tinyint NOT NULL DEFAULT '0' COMMENT '必须含数字',
+    `require_special` tinyint NOT NULL DEFAULT '0' COMMENT '必须含特殊字符（非字母数字）',
+    `password_expire_days` int NOT NULL DEFAULT '0' COMMENT '密码有效期（天），0=永不过期',
+    `account_valid_days` int NOT NULL DEFAULT '0' COMMENT '账号默认有效期（天），0=永久',
+    `login_whitelist` text COMMENT '登录白名单，每行一个 IP / 通配 / CIDR；空=不限制',
+    `update_time` datetime DEFAULT NULL,
+    `update_by` varchar(64) DEFAULT NULL,
+    PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='账号与登录安全策略';
+
+INSERT IGNORE INTO `pm_security_policy`
+    (`id`, `password_min_length`, `require_upper`, `require_lower`, `require_digit`, `require_special`,
+     `password_expire_days`, `account_valid_days`, `login_whitelist`, `update_time`, `update_by`)
+VALUES (1, 6, 0, 0, 0, 0, 0, 0, '', NOW(), 'system');
+
+CREATE TABLE IF NOT EXISTS `pm_login_log` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `user_id` bigint NOT NULL DEFAULT '0' COMMENT '账号ID，账号不存在时为 0',
+    `login_id` varchar(64) DEFAULT NULL COMMENT '尝试登录的账号',
+    `user_name` varchar(64) DEFAULT NULL COMMENT '姓名',
+    `login_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `login_ip` varchar(64) DEFAULT NULL,
+    `location` varchar(128) DEFAULT NULL COMMENT '登录地点',
+    `device` varchar(255) DEFAULT NULL COMMENT '设备摘要',
+    `browser` varchar(64) DEFAULT NULL,
+    `os` varchar(64) DEFAULT NULL,
+    `user_agent` varchar(512) DEFAULT NULL,
+    `session_id` varchar(128) DEFAULT NULL,
+    `result` varchar(16) NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS/FAILED',
+    `fail_reason` varchar(255) DEFAULT NULL,
+    `remote_login` tinyint NOT NULL DEFAULT '0' COMMENT '1=与上次成功登录 IP 不同',
+    `logout_time` datetime DEFAULT NULL,
+    `logout_type` varchar(16) DEFAULT NULL COMMENT 'LOGOUT',
+    PRIMARY KEY (`id`),
+    KEY `idx_login_user` (`user_id`,`login_time`),
+    KEY `idx_login_time` (`login_time`),
+    KEY `idx_login_result` (`result`),
+    KEY `idx_login_session` (`session_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='登录明细与会话';
+
+CREATE TABLE IF NOT EXISTS `pm_security_audit` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `operator_id` bigint NOT NULL DEFAULT '0',
+    `operator_name` varchar(64) DEFAULT NULL,
+    `action` varchar(32) NOT NULL COMMENT 'POLICY_UPDATE/ACCOUNT_EXPIRE/PASSWORD_CHANGE/RECEIPT_PRINT',
+    `target` varchar(128) DEFAULT NULL,
+    `before_value` text,
+    `after_value` text,
+    `detail` varchar(500) DEFAULT NULL,
+    `ip` varchar(64) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_audit_time` (`create_time`),
+    KEY `idx_audit_action` (`action`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='账号与登录安全变更留痕';
+
 SET FOREIGN_KEY_CHECKS = 1;
 
