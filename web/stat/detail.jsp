@@ -41,7 +41,7 @@
         <div>
             <a class="btn btn-primary" href="<%= ctx %>/stat?action=export&type=<%= type %>" style="background:#28a745; color:#fff;">导出为Excel</a>
             <button class="btn" onclick="window.print()">打印</button>
-            <a class="btn" href="<%= ctx %>/stat?action=mydrive">返回个人驾驶舱</a>
+            <a class="btn" href="<%= ctx %>/home/index.jsp">返回个人驾驶舱</a>
         </div>
     </div>
     <div class="card">
