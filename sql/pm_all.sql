@@ -1159,5 +1159,62 @@ CREATE TABLE IF NOT EXISTS `pm_security_audit` (
     KEY `idx_audit_action` (`action`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='账号与登录安全变更留痕';
 
+DROP TABLE IF EXISTS `pm_defect`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `pm_defect` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `project_id` bigint NOT NULL COMMENT '所属项目ID',
+    `title` varchar(200) NOT NULL COMMENT '缺陷标题',
+    `description` text COMMENT '问题描述',
+    `repro_steps` text NOT NULL COMMENT '复现步骤',
+    `expected_result` varchar(1000) DEFAULT NULL COMMENT '期望结果',
+    `actual_result` varchar(1000) DEFAULT NULL COMMENT '实际结果',
+    `environment` varchar(500) DEFAULT NULL COMMENT '环境信息',
+    `severity` varchar(16) NOT NULL DEFAULT 'MEDIUM' COMMENT 'LOW/MEDIUM/HIGH/CRITICAL',
+    `status` varchar(16) NOT NULL DEFAULT 'OPEN' COMMENT 'OPEN/IN_PROGRESS/FIXED/VERIFIED/CLOSED/REJECTED',
+    `assignee_id` bigint DEFAULT NULL COMMENT '负责人ID',
+    `assignee` varchar(64) DEFAULT NULL COMMENT '负责人',
+    `fix_note` varchar(2000) DEFAULT NULL COMMENT '修复说明',
+    `creator_id` bigint DEFAULT NULL COMMENT '提交人ID',
+    `creator` varchar(64) DEFAULT NULL COMMENT '提交人',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` datetime DEFAULT NULL,
+    `del_flag` tinyint NOT NULL DEFAULT '0',
+    PRIMARY KEY (`id`),
+    KEY `idx_defect_project` (`project_id`,`id`),
+    KEY `idx_defect_status` (`status`),
+    KEY `idx_defect_assignee` (`assignee_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='缺陷单';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `pm_defect` WRITE;
+/*!40000 ALTER TABLE `pm_defect` DISABLE KEYS */;
+/*!40000 ALTER TABLE `pm_defect` ENABLE KEYS */;
+UNLOCK TABLES;
+
+DROP TABLE IF EXISTS `pm_defect_file`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `pm_defect_file` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `defect_id` bigint NOT NULL COMMENT '缺陷单ID',
+    `file_name` varchar(255) NOT NULL COMMENT '原始文件名',
+    `file_path` varchar(500) NOT NULL COMMENT '相对存储路径',
+    `file_size` bigint NOT NULL DEFAULT '0' COMMENT '文件大小',
+    `uploader_id` bigint DEFAULT NULL COMMENT '上传人ID',
+    `uploader` varchar(64) DEFAULT NULL COMMENT '上传人',
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `del_flag` tinyint NOT NULL DEFAULT '0',
+    PRIMARY KEY (`id`),
+    KEY `idx_defect_file_defect` (`defect_id`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='缺陷截图';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `pm_defect_file` WRITE;
+/*!40000 ALTER TABLE `pm_defect_file` DISABLE KEYS */;
+/*!40000 ALTER TABLE `pm_defect_file` ENABLE KEYS */;
+UNLOCK TABLES;
+
 SET FOREIGN_KEY_CHECKS = 1;
 

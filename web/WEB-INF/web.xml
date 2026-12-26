@@ -52,6 +52,21 @@
         <url-pattern>/task</url-pattern>
     </servlet-mapping>
 
+    <!-- 缺陷单 -->
+    <servlet>
+        <servlet-name>defect</servlet-name>
+        <servlet-class>pm.web.DefectServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>20971520</max-file-size>
+            <max-request-size>104857600</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>defect</servlet-name>
+        <url-pattern>/defect</url-pattern>
+    </servlet-mapping>
+
     <!-- 进度管理 -->
     <servlet>
         <servlet-name>progress</servlet-name>
