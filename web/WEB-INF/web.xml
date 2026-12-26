@@ -252,6 +252,21 @@
         <url-pattern>/timeline</url-pattern>
     </servlet-mapping>
 
+    <!-- 变更管理（FR-12 / PM-198~PM-206，含 PM-202 导入，multipart 配置） -->
+    <servlet>
+        <servlet-name>change</servlet-name>
+        <servlet-class>pm.web.ChangeServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>5242880</max-file-size>
+            <max-request-size>6291456</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>change</servlet-name>
+        <url-pattern>/change</url-pattern>
+    </servlet-mapping>
+
     <!-- 第三方 REST 接口 -->
     <servlet>
         <servlet-name>api</servlet-name>

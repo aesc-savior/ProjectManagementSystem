@@ -176,6 +176,7 @@
             <div class="group">工作区</div>
             <a class="<%= "home".equals(active) ? "active" : "" %>" href="<%= ctx %>/home/index.jsp">首页概览</a>
             <a class="<%= "project".equals(active) ? "active" : "" %>" href="<%= ctx %>/project?action=list">项目管理</a>
+            <a class="<%= "change".equals(active) ? "active" : "" %>" href="<%= ctx %>/change?action=list">变更管理</a>
             <a class="<%= "task".equals(active) ? "active" : "" %>" href="<%= ctx %>/task?action=list">任务管理</a>
             <a class="<%= "progress".equals(active) ? "active" : "" %>" href="<%= ctx %>/progress?action=overview">进度管理</a>
             <a class="<%= "weekly".equals(active) ? "active" : "" %>" href="<%= ctx %>/weekly?action=list">项目周报</a>
