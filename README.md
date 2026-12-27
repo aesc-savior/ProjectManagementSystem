@@ -41,6 +41,7 @@
 | 统计 | 项目/任务/周报状态分布、任务完成率、预算、未缴罚款、近 6 个月新增项目 | PM-088～PM-097 |
 | 用户 | 增删改查、启停、重置密码（ADMIN） | PM-098～PM-099 |
 | 账号与登录安全 | 密码策略/账号有效期/登录白名单（可改字段白名单 + 留痕）、登录明细（设备、IP、地点、失败原因、历史会话）、登录统计（活跃账号数、登录失败率、异地登录次数）、账号开通回执单（含初始密码信封栏）、本人修改密码与密码过期强制改密 | PM-243～PM-246 |
+| 数据权限 | 角色×维度行级规则（部门/区域/本人/自定义项目）、可见/脱敏字段、生效时段、授权矩阵导入（冲突行标红）、权限清单导出、权限授予通知书打印、角色平均可见项目/越权拦截统计、用户可见数据试算 | PM-247～PM-253 |
 | 日志 | 登录、增删改、提交、审批、上传下载、支付留痕，可按动作/关键词筛 | PM-104 |
 | 第三方接口 | `GET /api/projects?status=&type=`、`GET /api/projects/{id}`、`DELETE /api/projects/{id}`，Bearer Token | PM-109 |
 
@@ -58,19 +59,23 @@ ProjectManagementSystem
 │  ├─ upgrade_weekly_progress.sql  增量：周报「本周累计完成度」列 + 联合索引（幂等）
 │  ├─ upgrade_asset_contract.sql   增量：资产与合同建表 + 幂等演示数据
 │  ├─ upgrade_module19.sql         增量：模块 19 安全策略/登录明细/安全留痕表 + 用户安全字段
+│  ├─ upgrade_module20.sql         增量：模块 20 数据权限规则/字段/留痕/拦截表 + 项目区域字段
 │  └─ upgrade_*.sql                其余按模块的增量脚本，均可重复执行
 ├─ src/pm/
 │  ├─ dao/                        Db / UserDao / ProjectDao / TaskDao / TaskCommentDao / TaskDependencyDao /
 │  │                              WeeklyDao / DocDao / NoticeDao / MeetingDao / MeetingMinuteDao / DiscussionDao /
-│  │                              TodoDao / ApprovalDao / FineDao / AssetDao / ContractDao / StatDao / LogDao / RemindDao
+│  │                              TodoDao / ApprovalDao / FineDao / AssetDao / ContractDao / StatDao / LogDao / RemindDao /
+│  │                              DataScopeDao
 │  ├─ filter/LoginFilter.java     未登录跳登录页；/api/* 交 ApiServlet 校验 Token
 │  ├─ util/PasswordUtil.java      盐 + MD5
+│  ├─ util/DataScopeUtil.java     数据权限维度/字段/日期/脱敏辅助
 │  ├─ util/WeeklyRemindJob.java   周报催交定时任务（每周五 18:00，-Dpm.remind.enabled=false 可关）
 │  └─ web/                        Auth / Project / Task / Weekly / Doc / Notice / Meeting / Discussion / Todo /
-│                                 Approval / Fine / Asset / Contract / Stat / User / Log / Remind / Api / Attachment
+│                                 Approval / Fine / Asset / Contract / Stat / User / Log / Remind / Api / Attachment / DataScope
 ├─ web/
 │  ├─ login.jsp  index.jsp  home/index.jsp
 │  ├─ WEB-INF/security/            模块 19 页面（策略、登录明细、统计、账号回执、修改密码）
+│  ├─ WEB-INF/datascope/           模块 20 页面（规则、导入、统计、试算、项目区域、授予通知书）
 │  ├─ project/  task/  weekly/  doc/  notice/  meeting/  discussion/  todo/
 │  ├─ approval/  fine/  asset/  contract/  stat/  user/  log/  remind/
 │  ├─ WEB-INF/web.xml             过滤器 + 17 个 Servlet 映射 + listener + multipart
@@ -83,6 +88,7 @@ ProjectManagementSystem
 ├─ docs/
 │  ├─ asset-contract.md           资产与合同模块增量接入说明
 │  ├─ security-login.md           账号与登录安全模块（模块 19）说明
+│  ├─ data-scope.md               数据权限与行级过滤模块（模块 20）说明
 │  └─ mp-api.md                   小程序接口说明
 └─ 项目管理系统-需求规格说明书（V1.0）.docx
    项目管理系统-功能清单台账.xlsx
@@ -139,6 +145,19 @@ mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_module19.sql
 `SecurityServlet` 用 `@WebServlet("/security")` 注册，无需改 `web.xml`；管理员侧边栏「系统」下出现「账号与登录安全」，
 其他角色显示「账号安全」。登录入口、用户新增/改密/导入会把密码策略与账号有效期真正落到校验上，
 策略、白名单、账号有效期、改密与回执打印都会写入安全留痕。详见 `docs/security-login.md`。
+
+**启用数据权限与行级过滤（模块 20，PM-247～PM-253）**：再执行增量脚本（幂等，可重复执行）：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < sql/upgrade_module20.sql
+```
+
+它给 `pm_project` 增加项目区域 `region_name` 列和索引，新建 `pm_data_scope`（角色×维度规则）、
+`pm_data_scope_field`（可见/脱敏字段）、`pm_data_scope_log`（变更留痕）、`pm_data_scope_intercept`（越权拦截记录）。
+默认不写入任何授权规则，未配置规则的角色继续沿用原有口径（管理员看全部，其他角色看负责人/成员项目）。
+`DataScopeServlet` 用 `@WebServlet("/datascope")` 注册，无需改 `web.xml`；管理员侧边栏「系统」下出现「数据权限」。
+行级过滤通过 `ProjectDao.scope` 统一生效，项目、任务、周报、文档、公告等使用该范围的查询会一起过滤；
+直接访问不可见项目会在 `ProjectDao.canView/canManage` 被拒绝并写入越权拦截记录。详见 `docs/data-scope.md`。
 
 ### 2. 数据库连接（推荐用配置文件，别用 -D 参数）
 
@@ -225,6 +244,8 @@ curl -X DELETE -H "Authorization: Bearer pm-demo-token" \
 - 登录地点默认只区分本机/内网/公网（未解析），未接入外部 IP 地理库；只有在反向代理透传且配置 `pm.trust.proxy=true` 时才采信 `X-Geo-Location`；
 - 账号开通回执的初始密码信封栏由经办人现场填写后密封，系统只保存加盐摘要、不回显明文；
 - 小程序账号密码绑定会执行账号/密码有效期校验，但小程序登录不计入 PC 端登录明细与统计；
+- 数据权限按项目维度生效；规则的可见/脱敏字段在“可见性试算”中应用，业务列表/详情页面的字段级脱敏尚未全站统一实施；
+- 项目区域需在“数据权限 → 项目区域”维护，新项目默认未设置区域，因此不会命中区域规则；
 - 项目完成度依赖人工填报，系统只能校验取值范围与提交完整性，不能验证真实性，需结合任务完成率偏差判断；
 - SQL 为字符串拼接（课程项目风格），生产应改 PreparedStatement；
 - 上传目录默认在系统临时目录，正式部署请设置 `-Dpm.upload.dir`；

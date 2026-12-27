@@ -1216,5 +1216,74 @@ LOCK TABLES `pm_defect_file` WRITE;
 /*!40000 ALTER TABLE `pm_defect_file` ENABLE KEYS */;
 UNLOCK TABLES;
 
+-- ---------------------------------------------------------------------
+-- 模块 20：数据权限与行级过滤（PM-247 ~ PM-253）
+-- ---------------------------------------------------------------------
+ALTER TABLE `pm_project`
+    ADD COLUMN `region_name` varchar(64) DEFAULT NULL COMMENT '项目所属区域（模块20区域维度）',
+    ADD KEY `idx_project_region` (`region_name`);
+
+UPDATE `pm_project` SET `region_name` = '华东' WHERE `project_no` IN ('PM-2026-0001', 'PM-2026-0004', 'PM-2026-0005');
+UPDATE `pm_project` SET `region_name` = '华北' WHERE `project_no` = 'PM-2026-0002';
+UPDATE `pm_project` SET `region_name` = '华南' WHERE `project_no` = 'PM-2026-0003';
+
+CREATE TABLE IF NOT EXISTS `pm_data_scope` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `role_code` varchar(16) NOT NULL COMMENT 'ADMIN/PM/MEMBER/VIEWER',
+    `dim_type` varchar(16) NOT NULL COMMENT 'DEPT/REGION/SELF/CUSTOM',
+    `dim_value` varchar(1000) NOT NULL DEFAULT '' COMMENT '授权范围值',
+    `effect_start` datetime DEFAULT NULL COMMENT '生效开始',
+    `effect_end` datetime DEFAULT NULL COMMENT '生效结束',
+    `remark` varchar(500) DEFAULT NULL,
+    `creator` varchar(64) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updater` varchar(64) DEFAULT NULL,
+    `update_time` datetime DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_role_dim` (`role_code`,`dim_type`),
+    KEY `idx_scope_effect` (`effect_start`,`effect_end`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='数据权限行级规则';
+
+CREATE TABLE IF NOT EXISTS `pm_data_scope_field` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `scope_id` bigint NOT NULL,
+    `field_name` varchar(64) NOT NULL COMMENT '项目字段名',
+    `mask_type` varchar(16) NOT NULL DEFAULT 'NONE' COMMENT 'NONE/MASK',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_scope_field` (`scope_id`,`field_name`),
+    KEY `idx_field_scope` (`scope_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='数据权限可见字段';
+
+CREATE TABLE IF NOT EXISTS `pm_data_scope_log` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `scope_id` bigint NOT NULL DEFAULT '0',
+    `action` varchar(32) NOT NULL COMMENT 'ADD/UPDATE/DELETE/PRINT',
+    `target` varchar(128) DEFAULT NULL,
+    `before_value` text,
+    `after_value` text,
+    `operator_id` bigint NOT NULL DEFAULT '0',
+    `operator_name` varchar(64) DEFAULT NULL,
+    `ip` varchar(64) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_dslog_scope` (`scope_id`),
+    KEY `idx_dslog_time` (`create_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='数据权限变更留痕';
+
+CREATE TABLE IF NOT EXISTS `pm_data_scope_intercept` (
+    `id` bigint NOT NULL AUTO_INCREMENT,
+    `user_id` bigint NOT NULL DEFAULT '0',
+    `user_name` varchar(64) DEFAULT NULL,
+    `role_code` varchar(16) DEFAULT NULL,
+    `project_id` bigint NOT NULL DEFAULT '0',
+    `action` varchar(16) NOT NULL DEFAULT 'VIEW' COMMENT 'VIEW/MANAGE',
+    `detail` varchar(255) DEFAULT NULL,
+    `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_intercept_role` (`role_code`,`create_time`),
+    KEY `idx_intercept_user` (`user_id`,`create_time`),
+    KEY `idx_intercept_project` (`project_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='数据权限越权拦截记录';
+
 SET FOREIGN_KEY_CHECKS = 1;
 

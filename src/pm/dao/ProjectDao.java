@@ -21,14 +21,10 @@ public class ProjectDao {
                     + " (select ifnull(round(avg(t.progress)),0) from pm_task t where t.project_id=p.id and t.del_flag=0) as progress"
                     + " from pm_project p left join pm_user u on u.id=p.owner_id";
 
-    // 数据权限：管理员看全部，其余看“自己负责 + 自己参与”
+    // 数据权限：模块 20 的行级规则优先；未配置规则的角色沿用旧口径
+    // （管理员看全部，其余看“自己负责 + 自己参与”）
     public static String scope(String uid, boolean all) {
-        if (all) {
-            return "";
-        }
-        String u = Db.esc(uid);
-        return " and (p.owner_id=" + u + " or exists(select 1 from pm_project_member m"
-                + " where m.project_id=p.id and m.user_id=" + u + "))";
+        return DataScopeDao.scope(uid, all);
     }
 
     public static String buildWhere(String keyword, String status, String type, String priority,
@@ -428,14 +424,25 @@ public class ProjectDao {
 
     // 管理员、项目经理（负责人）或项目内 MANAGER 可管理项目
     public static boolean canManage(String projectId, String uid, String role, boolean admin) {
+        if (!Db.isId(projectId) || !Db.isId(uid)) {
+            return false;
+        }
+        Map<String, String> p = get(projectId);
+        if (p == null) {
+            return false;
+        }
+        // 模块 20：行级数据权限优先；项目不可见时直接拒绝并记一次越权拦截
+        if (!DataScopeDao.canSeeProject(projectId, uid, admin)) {
+            DataScopeDao.recordIntercept(projectId, uid, "MANAGE");
+            return false;
+        }
         if (admin) {
             return true;
         }
         if (!"PM".equals(role)) {
             return false;
         }
-        Map<String, String> p = get(projectId);
-        if (p != null && uid.equals(p.get("owner_id"))) {
+        if (uid.equals(p.get("owner_id"))) {
             return true;
         }
         return Db.queryLong("select count(*) from pm_project_member where project_id=" + projectId
@@ -443,14 +450,19 @@ public class ProjectDao {
     }
 
     public static boolean canView(String projectId, String uid, boolean admin) {
-        if (admin) {
-            return true;
+        if (!Db.isId(projectId) || !Db.isId(uid)) {
+            return false;
         }
         Map<String, String> p = get(projectId);
         if (p == null) {
             return false;
         }
-        return uid.equals(p.get("owner_id")) || isMember(projectId, uid);
+        if (DataScopeDao.canSeeProject(projectId, uid, admin)) {
+            return true;
+        }
+        // 模块 20：详情/接口直接访问不可见项目时记录拦截，供越权统计使用
+        DataScopeDao.recordIntercept(projectId, uid, "VIEW");
+        return false;
     }
 
     // 当前用户有权管理的项目 id 集合，列表页一次查出，避免每行再查库

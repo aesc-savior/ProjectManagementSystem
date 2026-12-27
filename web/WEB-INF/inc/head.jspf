@@ -198,6 +198,7 @@
             <% if (isAdmin) { %>
             <a class="<%= "user".equals(active) ? "active" : "" %>" href="<%= ctx %>/user?action=list">用户管理</a>
             <a class="<%= "security".equals(active) ? "active" : "" %>" href="<%= ctx %>/security?action=policy">账号与登录安全</a>
+            <a class="<%= "datascope".equals(active) ? "active" : "" %>" href="<%= ctx %>/datascope?action=list">数据权限</a>
             <% } else { %>
             <a class="<%= "security".equals(active) ? "active" : "" %>" href="<%= ctx %>/security?action=password">账号安全</a>
             <% } %>

@@ -14,6 +14,10 @@ USE pm;
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS pm_data_scope_intercept;
+DROP TABLE IF EXISTS pm_data_scope_log;
+DROP TABLE IF EXISTS pm_data_scope_field;
+DROP TABLE IF EXISTS pm_data_scope;
 DROP TABLE IF EXISTS pm_security_audit;
 DROP TABLE IF EXISTS pm_login_log;
 DROP TABLE IF EXISTS pm_security_policy;
@@ -147,6 +151,7 @@ CREATE TABLE pm_project (
                             owner_id     BIGINT        DEFAULT NULL COMMENT '项目经理',
                             budget       DECIMAL(12,2) NOT NULL DEFAULT 0,
                             dept_name    VARCHAR(64)   DEFAULT NULL,
+                            region_name  VARCHAR(64)   DEFAULT NULL COMMENT '项目所属区域（模块20区域维度）',
                             description  VARCHAR(1000) DEFAULT NULL,
                             create_time  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
                             creator      VARCHAR(64)   DEFAULT NULL,
@@ -154,7 +159,8 @@ CREATE TABLE pm_project (
                             PRIMARY KEY (id),
                             UNIQUE KEY uk_project_no (project_no),
                             KEY idx_status (status),
-                            KEY idx_owner (owner_id)
+                            KEY idx_owner (owner_id),
+                            KEY idx_project_region (region_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='项目';
 
 CREATE TABLE pm_project_member (
@@ -166,6 +172,68 @@ CREATE TABLE pm_project_member (
                                    PRIMARY KEY (id),
                                    UNIQUE KEY uk_project_user (project_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='项目成员';
+
+-- ---------------------------------------------------------------------
+-- 模块 20：数据权限与行级过滤（PM-247 ~ PM-253）
+-- 默认不写入规则，未配置的角色继续沿用“负责人/成员”旧口径
+-- ---------------------------------------------------------------------
+CREATE TABLE pm_data_scope (
+    id            BIGINT        NOT NULL AUTO_INCREMENT,
+    role_code     VARCHAR(16)   NOT NULL COMMENT 'ADMIN/PM/MEMBER/VIEWER',
+    dim_type      VARCHAR(16)   NOT NULL COMMENT 'DEPT/REGION/SELF/CUSTOM',
+    dim_value     VARCHAR(1000) NOT NULL DEFAULT '' COMMENT '授权范围值',
+    effect_start  DATETIME      DEFAULT NULL COMMENT '生效开始',
+    effect_end    DATETIME      DEFAULT NULL COMMENT '生效结束',
+    remark        VARCHAR(500)  DEFAULT NULL,
+    creator       VARCHAR(64)   DEFAULT NULL,
+    create_time   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updater       VARCHAR(64)   DEFAULT NULL,
+    update_time   DATETIME      DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_role_dim (role_code, dim_type),
+    KEY idx_scope_effect (effect_start, effect_end)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据权限行级规则';
+
+CREATE TABLE pm_data_scope_field (
+    id          BIGINT       NOT NULL AUTO_INCREMENT,
+    scope_id    BIGINT       NOT NULL,
+    field_name  VARCHAR(64)  NOT NULL COMMENT '项目字段名',
+    mask_type   VARCHAR(16)  NOT NULL DEFAULT 'NONE' COMMENT 'NONE/MASK',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_scope_field (scope_id, field_name),
+    KEY idx_field_scope (scope_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据权限可见字段';
+
+CREATE TABLE pm_data_scope_log (
+    id            BIGINT       NOT NULL AUTO_INCREMENT,
+    scope_id      BIGINT       NOT NULL DEFAULT 0,
+    action        VARCHAR(32)  NOT NULL COMMENT 'ADD/UPDATE/DELETE/PRINT',
+    target        VARCHAR(128) DEFAULT NULL,
+    before_value  TEXT         NULL,
+    after_value   TEXT         NULL,
+    operator_id   BIGINT       NOT NULL DEFAULT 0,
+    operator_name VARCHAR(64)  DEFAULT NULL,
+    ip            VARCHAR(64)  DEFAULT NULL,
+    create_time   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_dslog_scope (scope_id),
+    KEY idx_dslog_time (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据权限变更留痕';
+
+CREATE TABLE pm_data_scope_intercept (
+    id          BIGINT       NOT NULL AUTO_INCREMENT,
+    user_id     BIGINT       NOT NULL DEFAULT 0,
+    user_name   VARCHAR(64)  DEFAULT NULL,
+    role_code   VARCHAR(16)  DEFAULT NULL,
+    project_id  BIGINT       NOT NULL DEFAULT 0,
+    action      VARCHAR(16)  NOT NULL DEFAULT 'VIEW' COMMENT 'VIEW/MANAGE',
+    detail      VARCHAR(255) DEFAULT NULL,
+    create_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_intercept_role (role_code, create_time),
+    KEY idx_intercept_user (user_id, create_time),
+    KEY idx_intercept_project (project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据权限越权拦截记录';
 
 -- ---------------------------------------------------------------------
 -- 任务（parent_id=0 为顶层）
@@ -571,6 +639,11 @@ INSERT INTO pm_project (project_no, name, project_type, priority, status, start_
                                                                                                                                                        ('PM-2026-0003', '客户成功服务包',   'SERVICE', 'LOW',  'DONE',     '2026-03-01', '2026-08-31', 1, 120000.00, '客户部',   '重点客户年度服务与巡检', '系统管理员'),
                                                                                                                                                        ('PM-2026-0004', '移动端重构',       'RND',     'HIGH', 'PAUSED',   '2026-10-01', '2027-02-28', 2, 300000.00, '研发部',   'App 与小程序统一技术栈，等待预算审批', '张项目经理'),
                                                                                                                                                        ('PM-2026-0005', '年度审计支持',     'OTHER',   'MID',  'ARCHIVED', '2026-01-01', '2026-06-30', 1, 50000.00,  '财务部',   '配合外部审计提供资料与访谈', '系统管理员');
+
+-- 模块 20：演示项目补区域（区域维度使用；其他项目可在“项目区域”页维护）
+UPDATE pm_project SET region_name = '华东' WHERE project_no IN ('PM-2026-0001', 'PM-2026-0004', 'PM-2026-0005');
+UPDATE pm_project SET region_name = '华北' WHERE project_no = 'PM-2026-0002';
+UPDATE pm_project SET region_name = '华南' WHERE project_no = 'PM-2026-0003';
 
 INSERT INTO pm_project_member (project_id, user_id, role_code, join_date) VALUES
                                                                               (1, 2, 'MANAGER', '2026-09-01'),

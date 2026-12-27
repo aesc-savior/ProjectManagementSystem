@@ -1,0 +1,14 @@
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<%-- 模块 20 顶部页签；包含前需定义 String dsTab = "list|import|stats|trial|regions"; --%>
+<div class="flex" style="margin-bottom:14px">
+    <a class="btn <%= "list".equals(dsTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/datascope?action=list">权限规则</a>
+    <a class="btn <%= "import".equals(dsTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/datascope?action=importForm">授权矩阵导入</a>
+    <a class="btn <%= "stats".equals(dsTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/datascope?action=stats">角色统计</a>
+    <a class="btn <%= "trial".equals(dsTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/datascope?action=trial">可见性试算</a>
+    <a class="btn <%= "regions".equals(dsTab) ? "btn-primary" : "" %>"
+       href="<%= ctx %>/datascope?action=regions">项目区域</a>
+</div>
