@@ -3,7 +3,6 @@
 <% String pageTitle = "首页概览"; String active = "home"; %>
 <%@ include file="/WEB-INF/inc/head.jspf" %>
 <%
-    // ===== 首页原有数据 =====
     String uid = (String) session.getAttribute("uid");
     boolean all = isAdmin;
     long projCount = ProjectDao.countAll(uid, all);
@@ -16,7 +15,6 @@
             + Db.esc(uid) + " and status='UNPAID'");
     long todoOpen = TodoDao.countOpen(uid);
     List<Map<String, String>> recent = ProjectDao.list("", "", "", "", "new", 1, 6, uid, all);
-    // PM-049：首页只展示未过期的公告，过期后自然从首页消失
     List<Map<String, String>> notices = NoticeDao.latest(uid, all, 5);
     List<Map<String, String>> overdue = Db.query(
             "select t.id,t.title,t.due_date,t.progress,p.name as project_name from pm_task t"
@@ -26,11 +24,10 @@
                     + " order by t.due_date limit 6");
     List<Map<String, String>> statusRows = ProjectDao.countByStatus(uid, all);
     long maxStatus = 1;
-    for (Map<String, String> r : statusRows) {
-        try { maxStatus = Math.max(maxStatus, Long.parseLong(r.get("cnt"))); } catch (Exception ignore) { }
+    for (int si = 0; si < statusRows.size(); si++) {
+        Map<String, String> sr = statusRows.get(si);
+        try { maxStatus = Math.max(maxStatus, Long.parseLong(sr.get("cnt"))); } catch (Exception ignore) { }
     }
-
-    // ===== 个人驾驶舱原有数据 =====
     //权限
     boolean allDrive = Web.isAdmin(request);
     //个人驾驶舱呈现的数据内容
@@ -70,9 +67,6 @@
         <a class="btn btn-success" href="<%= ctx %>/stat?action=teamdrive" target="_blank">团队驾驶舱</a>
     </div>
 </div>
-
-<!-- 5个卡片，内容同首页 -->
-<!--在个人驾驶舱中，5个卡片增加为按钮，点击可跳转查看明细并可以导出excel或PDF-->
 <div class="stats" style="display:flex; flex-wrap:wrap; gap:15px; margin-bottom:20px;">
     <div class="stat" style="width: calc(20% - 15px); cursor:pointer;" onclick="location.href='<%= ctx %>/stat?action=detail&type=myProjects'">
         <div class="label">项目总数</div><div class="value" id="card-projectTotal"><%= projectTotal %></div><div class="hint">参与的项目</div>
@@ -90,8 +84,6 @@
         <div class="label">超期任务数</div><div class="value" id="card-overdueTaskCount" style="color:#dc3545;"><%= overdueTaskCount %></div><div class="hint">已过截止日期</div>
     </div>
 </div>
-
-<!-- 首页原有卡片（保留） -->
 <div class="stats">
     <div class="stat">
         <div class="label">待办任务</div>
@@ -114,8 +106,6 @@
         <div class="hint"><a href="<%= ctx %>/fine?action=list">查看罚款 →</a></div>
     </div>
 </div>
-
-<!-- 与首页做出差异性：去掉对完成任务作用不大的周报状态统计，增添对工作作用大的个人工时统计并凸出:项目、任务状态并排而工时独占一行-->
 <div style="display:flex; gap:15px; margin-bottom:20px;">
     <div class="card" style="flex:1;">
         <h3>项目状态分布</h3>
@@ -125,12 +115,12 @@
             try { max = Math.max(max, Long.parseLong(projectStatus.get(i).get("cnt"))); } catch (Exception ignore) { }
         }
         for (int i = 0; i < projectStatus.size(); i++) {
-            Map<String, String> r = projectStatus.get(i);
-            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
+            Map<String, String> pr = projectStatus.get(i);
+            long c = 0; try { c = Long.parseLong(pr.get("cnt")); } catch (Exception ignore) { }
             int pct = (int) Math.round(c * 100.0 / max);
     %>
         <div class="bar-row">
-            <div class="bar-label"><%= projStatusText(r.get("status")) %></div>
+            <div class="bar-label"><%= projStatusText(pr.get("status")) %></div>
             <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
             <div class="bar-num"><%= c %></div>
         </div>
@@ -144,12 +134,12 @@
             try { max = Math.max(max, Long.parseLong(taskStatus.get(i).get("cnt"))); } catch (Exception ignore) { }
         }
         for (int i = 0; i < taskStatus.size(); i++) {
-            Map<String, String> r = taskStatus.get(i);
-            long c = 0; try { c = Long.parseLong(r.get("cnt")); } catch (Exception ignore) { }
+            Map<String, String> tr = taskStatus.get(i);
+            long c = 0; try { c = Long.parseLong(tr.get("cnt")); } catch (Exception ignore) { }
             int pct = (int) Math.round(c * 100.0 / max);
     %>
         <div class="bar-row">
-            <div class="bar-label"><%= taskStatusText(r.get("status")) %></div>
+            <div class="bar-label"><%= taskStatusText(tr.get("status")) %></div>
             <div class="bar-track"><div class="bar-fill" style="width:<%= Math.max(pct, 3) %>%"></div></div>
             <div class="bar-num"><%= c %></div>
         </div>
@@ -170,7 +160,7 @@
     </div>
 </div>
 
-<!-- 操作项目成本-->
+<!--操作项目成本-->
 <div class="card">
     <h3>项目成本与预算</h3>
     <table class="grid" id="costTable">
@@ -180,8 +170,6 @@
         </tbody>
     </table>
 </div>
-
-<!-- ========== 备忘录模块 ========== -->
 <div class="card print-hide">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
         <h3 style="margin:0;">我的备忘录</h3>
@@ -189,8 +177,7 @@
     </div>
     <div id="memoList"></div>
 </div>
-
-<!-- 备忘录详情模态框 -->
+<!--备忘录详情-->
 <div id="memoDetailModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
     <div style="position:relative; margin:80px auto; background:#fff; width:60%; max-height:70%; overflow:auto; padding:20px; border-radius:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -201,8 +188,7 @@
         <div id="memoDetailContent" style="white-space:pre-wrap;"></div>
     </div>
 </div>
-
-<!-- 备忘录编辑模态框 -->
+<!--备忘录编辑框-->
 <div id="memoEditorModal" style="display:none; position:fixed; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999;">
     <div style="position:relative; margin:80px auto; background:#fff; width:60%; padding:20px; border-radius:8px;">
         <h3 style="margin-top:0;">新增备忘录</h3>
@@ -220,8 +206,6 @@
         </div>
     </div>
 </div>
-
-<!-- 首页原有：最新公告 -->
 <div class="card">
     <h3>最新公告</h3>
     <% if (notices.isEmpty()) { %>
@@ -230,15 +214,23 @@
     <table class="grid">
         <thead><tr><th>标题</th><th>类型</th><th>发布人</th><th>发布时间</th><th>签收</th></tr></thead>
         <tbody>
-        <% for (Map<String, String> n : notices) {
-            boolean signed = !"0".equals(n.get("signed"));
+        <%
+            for (int ni = 0; ni < notices.size(); ni++) {
+                Map<String, String> n = notices.get(ni);
+                boolean signed = !"0".equals(n.get("signed"));
+                String signedText = "";
+                if (signed) {
+                    signedText = "已签收";
+                } else {
+                    signedText = "待签收";
+                }
         %>
         <tr>
             <td><a href="<%= ctx %>/notice?action=view&id=<%= n.get("id") %>"><%= h(n.get("title")) %></a></td>
             <td><%= h(NoticeDao.typeText(n.get("notice_type"))) %></td>
             <td><%= h(n.get("publisher")) %></td>
             <td class="nowrap"><%= h(n.get("create_time")) %></td>
-            <td><%= signed ? "已签收" : "待签收" %></td>
+            <td><%= signedText %></td>
         </tr>
         <% } %>
         </tbody>
@@ -246,8 +238,6 @@
     <div class="hint mt"><a href="<%= ctx %>/notice?action=list">查看全部公告 →</a></div>
     <% } %>
 </div>
-
-<!-- 首页原有：最近项目 -->
 <div class="card">
     <h3>最近项目</h3>
     <% if (recent.isEmpty()) { %>
@@ -258,26 +248,26 @@
         <tr><th>编号</th><th>项目名称</th><th>类型</th><th>优先级</th><th>状态</th><th>进度</th><th>截止</th></tr>
         </thead>
         <tbody>
-        <% for (Map<String, String> r : recent) {
-            int prog = 0;
-            try { prog = Integer.parseInt(r.get("progress")); } catch (Exception ignore) { }
+        <%
+            for (int ri = 0; ri < recent.size(); ri++) {
+                Map<String, String> rc = recent.get(ri);
+                int prog = 0;
+                try { prog = Integer.parseInt(rc.get("progress")); } catch (Exception ignore) { }
         %>
         <tr>
-            <td class="nowrap mono"><%= h(r.get("project_no")) %></td>
-            <td><a href="<%= ctx %>/project?action=view&id=<%= r.get("id") %>"><%= h(r.get("name")) %></a></td>
-            <td><%= typeText(r.get("project_type")) %></td>
-            <td><span class="<%= prioBadge(r.get("priority")) %>"><%= prioText(r.get("priority")) %></span></td>
-            <td><span class="<%= projStatusBadge(r.get("status")) %>"><%= projStatusText(r.get("status")) %></span></td>
+            <td class="nowrap mono"><%= h(rc.get("project_no")) %></td>
+            <td><a href="<%= ctx %>/project?action=view&id=<%= rc.get("id") %>"><%= h(rc.get("name")) %></a></td>
+            <td><%= typeText(rc.get("project_type")) %></td>
+            <td><span class="<%= prioBadge(rc.get("priority")) %>"><%= prioText(rc.get("priority")) %></span></td>
+            <td><span class="<%= projStatusBadge(rc.get("status")) %>"><%= projStatusText(rc.get("status")) %></span></td>
             <td><div class="progress"><i style="width:<%= prog %>%"></i></div></td>
-            <td class="nowrap"><%= h(r.get("end_date")) %></td>
+            <td class="nowrap"><%= h(rc.get("end_date")) %></td>
         </tr>
         <% } %>
         </tbody>
     </table>
     <% } %>
 </div>
-
-<!-- 首页原有：我的逾期任务 -->
 <div class="card">
     <h3>我的逾期任务</h3>
     <% if (overdue.isEmpty()) { %>
@@ -286,14 +276,16 @@
     <table class="grid">
         <thead><tr><th>任务</th><th>项目</th><th>截止</th><th>进度</th></tr></thead>
         <tbody>
-        <% for (Map<String, String> r : overdue) {
-            int prog = 0;
-            try { prog = Integer.parseInt(r.get("progress")); } catch (Exception ignore) { }
+        <%
+            for (int oi = 0; oi < overdue.size(); oi++) {
+                Map<String, String> od = overdue.get(oi);
+                int prog = 0;
+                try { prog = Integer.parseInt(od.get("progress")); } catch (Exception ignore) { }
         %>
         <tr>
-            <td><a href="<%= ctx %>/task?action=editForm&id=<%= r.get("id") %>"><%= h(r.get("title")) %></a></td>
-            <td><%= h(r.get("project_name")) %></td>
-            <td class="nowrap"><%= h(r.get("due_date")) %></td>
+            <td><a href="<%= ctx %>/task?action=editForm&id=<%= od.get("id") %>"><%= h(od.get("title")) %></a></td>
+            <td><%= h(od.get("project_name")) %></td>
+            <td class="nowrap"><%= h(od.get("due_date")) %></td>
             <td><div class="progress"><i style="width:<%= prog %>%"></i></div></td>
         </tr>
         <% } %>

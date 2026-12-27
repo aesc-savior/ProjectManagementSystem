@@ -99,7 +99,7 @@ public class StatDao {
         String sql = "select t.status, count(*) as cnt from pm_task t where t.del_flag=0 and t.project_id=" + Db.esc(projectId) + " group by t.status order by cnt desc";
         return Db.query(sql);
     }
-    // 团队驾驶舱：取项目预算与实际成本
+    //团队驾驶舱取项目预算与实际成本
     public static Map<String, String> projectCost(String projectId) {
         if (!Db.isId(projectId)) {
             return null;
@@ -132,13 +132,17 @@ public class StatDao {
     //个人项目状态分布在projectDao
 
     //自定义报表：根据选择的维度（项目/任务）和状态查出报表数据
-    public static List<Map<String, String>> customReport(String type, String status, String uid, boolean all) {
+    public static List<Map<String, String>> customReport(String type, String status, String uid, boolean all,
+                                                         String dateFrom, String dateTo) {
         String sql = "";
         if ("project".equals(type)) {
             sql = "select p.name as 项目名称, p.budget as 预算, p.actual_cost as 已用成本, " +
+                    "(select round(w.progress) from pm_weekly w where w.project_id=p.id and w.progress is not null order by w.week_no desc, w.id desc limit 1) as 进度, " +
                     "case p.status when 'RUNNING' then '进行中' when 'PENDING' then '待启动' when 'PAUSED' then '暂停' when 'DONE' then '已完成' when 'CANCELED' then '已取消' when 'ARCHIVED' then '已归档' else p.status end as 状态 " +
                     "from pm_project p where p.del_flag=0" + ProjectDao.scope(uid, all);
             if (status != null && !status.isEmpty()) { sql += " and p.status='" + Db.esc(status) + "'"; }
+            if (dateFrom != null && dateFrom.matches("\\d{4}-\\d{2}-\\d{2}")) { sql += " and p.start_date >= '" + dateFrom + "'"; }
+            if (dateTo != null && dateTo.matches("\\d{4}-\\d{2}-\\d{2}")) { sql += " and p.start_date <= '" + dateTo + "'"; }
         } else {
             sql = "select t.title as 任务名称, p.name as 所属项目, " +
                     "case t.status when 'TODO' then '待开始' when 'DOING' then '进行中' when 'PAUSED' then '暂停' when 'DONE' then '已完成' when 'CANCELED' then '已取消' else t.status end as 状态 " +
@@ -150,6 +154,8 @@ public class StatDao {
             }
 
             if (status != null && !status.isEmpty()) { sql += " and t.status='" + Db.esc(status) + "'"; }
+            if (dateFrom != null && dateFrom.matches("\\d{4}-\\d{2}-\\d{2}")) { sql += " and t.start_date >= '" + dateFrom + "'"; }
+            if (dateTo != null && dateTo.matches("\\d{4}-\\d{2}-\\d{2}")) { sql += " and t.start_date <= '" + dateTo + "'"; }
         }
         return Db.query(sql);
     }
@@ -262,5 +268,102 @@ public class StatDao {
             return;
         }
         Db.update("update pm_team_message set del_flag=1 where id=" + id);
+    }
+    //获取用户配置
+    public static Map<String, String> getReportConfig(String uid) {
+        if (!Db.isId(uid)) return null;
+        Map<String, String> row = Db.queryOne("select * from pm_report_config where user_id=" + uid);
+        if (row == null) {
+            Db.update("insert into pm_report_config(user_id,"
+                    + " projectTotal_show, projectTotal_alias, projectTotal_desc,"
+                    + " doneRate_show, doneRate_alias, doneRate_desc,"
+                    + " unpaidFine_show, unpaidFine_alias, unpaidFine_desc,"
+                    + " delayTask_show, delayTask_alias, delayTask_desc,"
+                    + " overdueProject_show, overdueProject_alias, overdueProject_desc,"
+                    + " overdueTask_show, overdueTask_alias, overdueTask_desc,"
+                    + " view_count, avg_cost_ms, update_time, update_user) values("
+                    + uid + ","
+                    + " 1,'项目总数','预算合计',"
+                    + " 1,'任务完成率','个任务',"
+                    + " 1,'未缴罚款','元',"
+                    + " 1,'延时任务数','延期任务未完成',"
+                    + " 1,'超期项目数','已过截止日期',"
+                    + " 1,'超期任务数','已过截止日期',"
+                    + " 0,0,'" + Db.now() + "'," + uid + ")");
+            row = Db.queryOne("select * from pm_report_config where user_id=" + uid);
+        }
+        return row;
+    }
+    public static void updateReportView(String uid, int costMs) {
+        if (!Db.isId(uid)) return;
+        Map<String, String> row = Db.queryOne("select view_count, avg_cost_ms from pm_report_config where user_id=" + uid);
+        if (row == null) return;
+        int oldView = 0, oldAvg = 0;
+        try { oldView = Integer.parseInt(row.get("view_count")); } catch (Exception e) {}
+        try { oldAvg = Integer.parseInt(row.get("avg_cost_ms")); } catch (Exception e) {}
+        int newView = oldView + 1;
+        int newAvg = (int) Math.round((oldAvg * (long) oldView + costMs) / (double) newView);
+        Db.update("update pm_report_config set view_count=" + newView + ", avg_cost_ms=" + newAvg
+                + ", update_time='" + Db.now() + "' where user_id=" + uid);
+    }
+    //保存用户卡片配置
+    public static void saveReportConfig(String uid, String[] shows, String[] aliases, String[] descs, String opUid) {
+        if (!Db.isId(uid)) return;
+        getReportConfig(uid);
+        String[] keys = {"projectTotal", "doneRate", "unpaidFine", "delayTask", "overdueProject", "overdueTask"};
+        StringBuilder sql = new StringBuilder("update pm_report_config set ");
+        for (int i = 0; i < keys.length; i++) {
+            String k = keys[i];
+            String show = "1";
+            if (i < shows.length && "0".equals(shows[i])) show = "0";
+            String alias = "";
+            if (i < aliases.length && aliases[i] != null) alias = aliases[i];
+            String desc = "";
+            if (i < descs.length && descs[i] != null) desc = descs[i];
+            sql.append(k).append("_show=").append(show).append(",");
+            sql.append(k).append("_alias='").append(Db.esc(alias)).append("',");
+            sql.append(k).append("_desc='").append(Db.esc(desc)).append("',");
+        }
+        sql.append("update_time='").append(Db.now()).append("', update_user=");
+        if (Db.isId(opUid)) {
+            sql.append(opUid);
+        } else {
+            sql.append("NULL");
+        }
+        sql.append(" where user_id=").append(uid);
+        Db.update(sql.toString());
+    }
+    //单卡片显示/隐藏
+    public static void setCardShow(String uid, String cardKey, String show) {
+        if (!Db.isId(uid)) return;
+        getReportConfig(uid);
+        String safeKey = "";
+        String[] keys = {"projectTotal", "doneRate", "unpaidFine", "delayTask", "overdueProject", "overdueTask"};
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i].equals(cardKey)) { safeKey = keys[i]; break; }
+        }
+        if (safeKey.isEmpty()) return;
+        String sv = "1";
+        if ("0".equals(show)) sv = "0";
+        Db.update("update pm_report_config set " + safeKey + "_show=" + sv + ", update_time='" + Db.now() + "' where user_id=" + uid);
+    }
+    //单卡片修改
+    public static void updateCardText(String uid, String cardKey, String alias, String desc) {
+        if (!Db.isId(uid)) return;
+        getReportConfig(uid);
+        String safeKey = "";
+        String[] keys = {"projectTotal", "doneRate", "unpaidFine", "delayTask", "overdueProject", "overdueTask"};
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i].equals(cardKey)) { safeKey = keys[i]; break; }
+        }
+        if (safeKey.isEmpty()) return;
+        Db.update("update pm_report_config set " + safeKey + "_alias='" + Db.esc(alias) + "', "
+                + safeKey + "_desc='" + Db.esc(desc) + "', update_time='" + Db.now() + "' where user_id=" + uid);
+    }
+    //管理员可见总访问量、订阅人数、平均响应时间
+    public static Map<String, String> reportAdminStat() {
+        return Db.queryOne("select ifnull(sum(view_count),0) as total_view, count(*) as sub_count,"
+                + " ifnull(sum(avg_cost_ms * view_count),0) as wsum, ifnull(sum(view_count),0) as vsum"
+                + " from pm_report_config");
     }
 }
