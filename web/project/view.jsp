@@ -204,7 +204,7 @@
     <div class="empty">还没有成员。</div>
     <% } else { %>
     <table class="grid">
-        <thead><tr><th>姓名</th><th>账号</th><th>部门</th><th>项目角色</th><th>加入日期</th><th>操作</th></tr></thead>
+        <thead><tr><th>姓名</th><th>账号</th><th>部门</th><th>项目角色</th><th>投入比例</th><th>加入日期</th><th>操作</th></tr></thead>
         <tbody>
         <% for (Map<String, String> m : members) { %>
         <tr>
@@ -215,6 +215,7 @@
                 <%= "MANAGER".equals(m.get("role_code")) ? "项目管理员"
                         : ("VIEWER".equals(m.get("role_code")) ? "查看者" : "成员") %>
             </td>
+            <td><%= m.get("allocation") == null ? "100" : h(m.get("allocation")) %>%</td>
             <td><%= h(m.get("join_date")) %></td>
             <td class="ops">
                 <% if (can) { %>

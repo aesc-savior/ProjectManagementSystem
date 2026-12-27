@@ -391,7 +391,7 @@ public class ProjectDao {
         if (!Db.isId(projectId)) {
             return new ArrayList<Map<String, String>>();
         }
-        return Db.query("select m.id, m.user_id, m.role_code, m.join_date, u.user_name, u.dept_name,"
+        return Db.query("select m.id, m.user_id, m.role_code, m.allocation, m.join_date, u.user_name, u.dept_name,"
                 + " u.login_id from pm_project_member m join pm_user u on u.id=m.user_id"
                 + " where m.project_id=" + projectId + " order by field(m.role_code,'MANAGER','MEMBER','VIEWER'), m.id");
     }
