@@ -81,6 +81,12 @@
         if (reportCfg.get("overdueProject_desc") != null && !reportCfg.get("overdueProject_desc").trim().isEmpty()) descOverdueProject = reportCfg.get("overdueProject_desc");
         if (reportCfg.get("overdueTask_desc") != null && !reportCfg.get("overdueTask_desc").trim().isEmpty()) descOverdueTask = reportCfg.get("overdueTask_desc");
     }
+
+    String subUser = "";
+    Map<String, String> subRow = Db.queryOne("select user_name from pm_user where id=" + Db.esc(uid));
+    if (subRow != null) {
+        subUser = subRow.get("user_name");
+    }
 %>
 <!--打印样式：去除按钮和自定义报表-->
 <style>
@@ -91,7 +97,9 @@
         .print-hide { display: none !important; }
         .card {border: 1px solid #ddd !important; page-break-inside: avoid; margin-bottom: 10px; }
         .card-x, .card-edit-btn, .card-hidden { display: none !important; }
+        .print-only { display: block !important; }
     }
+    .print-only { display: none; }
     .card-x { position:absolute; top:6px; right:8px; color:#bbb; cursor:pointer; font-size:16px; line-height:1; }
     .card-x:hover { color:#dc3545; }
     .card-edit-btn { position:absolute; top:4px; right:26px; color:#888; cursor:pointer; font-size:12px; border:1px solid #ccc; border-radius:3px; padding:1px 5px; background:#fff; }
@@ -101,6 +109,9 @@
     <div style="display: none; text-align: center; margin-bottom: 20px; padding-top: 20px;">
         <h2>统计报表</h2>
         <div>打印人：<%= Web.uname(request) %> | 时间：<%= new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date()) %></div>
+    </div>
+    <div class="print-only" style="text-align: center; margin-bottom: 10px;">
+        订阅人：<%= h(subUser) %>
     </div>
     <div class="print-hide" style="height:20px;"></div>
 
@@ -115,7 +126,7 @@
     </div>
 
     <div class="print-hide" style="margin-bottom:15px; padding:10px; background:#f8f9fa; border:1px solid #ddd; border-radius:4px; line-height:1.8;">
-        <div>本人最近一次响应时间：<b><%= lastCostMs %></b> ms</div>
+        <div>本次响应时间：<b><%= lastCostMs %></b> ms</div>
         <% if (all && adminStat != null) {
             long totalView = 0;
             try { totalView = Long.parseLong(adminStat.get("total_view")); } catch (Exception e) {}
@@ -127,9 +138,9 @@
             int avgAll = 0;
             if (vsum > 0) avgAll = (int) Math.round(wsum * 1.0 / vsum);
         %>
-        <div>总访问次数：<b><%= totalView %></b> 次</div>
+        <div>报表总访问次数：<b><%= totalView %></b> 次</div>
         <div>平均响应时间：<b><%= avgAll %></b> ms</div>
-        <div>订阅人数：<b><%= subCount %></b> 人</div>
+        <div>报表订阅人数：<b><%= subCount %></b> 人</div>
         <% } %>
     </div>
 
