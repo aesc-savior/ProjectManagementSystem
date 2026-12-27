@@ -111,8 +111,8 @@
         <servlet-name>weekly</servlet-name>
         <servlet-class>pm.web.WeeklyServlet</servlet-class>
         <multipart-config>
-            <max-file-size>20971520</max-file-size>
-            <max-request-size>26214400</max-request-size>
+            <max-file-size>524288000</max-file-size>
+            <max-request-size>534773760</max-request-size>
             <file-size-threshold>1048576</file-size-threshold>
         </multipart-config>
     </servlet>

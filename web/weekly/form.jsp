@@ -83,7 +83,7 @@
                 <% } %>
                 <% if (!locked) { %>
                 <input type="file" name="file">
-                <span class="hint">支持 doc/docx/xls/xlsx/pdf/ppt/pptx/txt/png/jpg/zip，单个不超过 20MB；重新上传会覆盖原附件</span>
+                <span class="hint">支持 doc/docx/xls/xlsx/pdf/ppt/pptx/txt/png/jpg/zip，单个不超过 500MB；重新上传会覆盖原附件</span>
                 <% } %>
             </div>
             <div class="field full">

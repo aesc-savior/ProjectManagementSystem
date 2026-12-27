@@ -33,7 +33,7 @@ import java.util.UUID;
 
 // 周报：填报、提交、撤回、审核、打印、Excel 导出、催交
 // 覆盖 PM-030～PM-038
-@MultipartConfig(maxFileSize = 20 * 1024 * 1024, maxRequestSize = 25 * 1024 * 1024, fileSizeThreshold = 1048576)
+@MultipartConfig(maxFileSize = 500 * 1024 * 1024, maxRequestSize = 510 * 1024 * 1024, fileSizeThreshold = 1048576)
 public class WeeklyServlet extends HttpServlet {
 
     private static final int PAGE_SIZE = 12;
