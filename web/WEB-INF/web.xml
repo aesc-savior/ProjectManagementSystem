@@ -267,6 +267,36 @@
         <url-pattern>/timeline</url-pattern>
     </servlet-mapping>
 
+    <!-- 需求管理（PM-168~177，含导入 multipart 配置） -->
+    <servlet>
+        <servlet-name>requirement</servlet-name>
+        <servlet-class>pm.web.RequirementServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>5242880</max-file-size>
+            <max-request-size>6291456</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>requirement</servlet-name>
+        <url-pattern>/requirement</url-pattern>
+    </servlet-mapping>
+
+    <!-- 问题与风险（PM-188~197，含导入 multipart 配置） -->
+    <servlet>
+        <servlet-name>risk</servlet-name>
+        <servlet-class>pm.web.RiskServlet</servlet-class>
+        <multipart-config>
+            <max-file-size>5242880</max-file-size>
+            <max-request-size>6291456</max-request-size>
+            <file-size-threshold>1048576</file-size-threshold>
+        </multipart-config>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>risk</servlet-name>
+        <url-pattern>/risk</url-pattern>
+    </servlet-mapping>
+
     <!-- 项目立项（PM-124~127，含附件上传 multipart 配置） -->
     <servlet>
         <servlet-name>initiation</servlet-name>

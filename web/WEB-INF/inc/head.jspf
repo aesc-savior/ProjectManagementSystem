@@ -178,6 +178,8 @@
             <a class="<%= "project".equals(active) ? "active" : "" %>" href="<%= ctx %>/project?action=list">项目管理</a>
             <a class="<%= "initiation".equals(active) ? "active" : "" %>" href="<%= ctx %>/initiation?action=list">项目立项</a>
             <a class="<%= "member".equals(active) ? "active" : "" %>" href="<%= ctx %>/member?action=list">成员与角色</a>
+            <a class="<%= "requirement".equals(active) ? "active" : "" %>" href="<%= ctx %>/requirement?action=list">需求管理</a>
+            <a class="<%= "risk".equals(active) ? "active" : "" %>" href="<%= ctx %>/risk?action=list">问题与风险</a>
             <a class="<%= "change".equals(active) ? "active" : "" %>" href="<%= ctx %>/change?action=list">变更管理</a>
             <a class="<%= "task".equals(active) ? "active" : "" %>" href="<%= ctx %>/task?action=list">任务管理</a>
             <a class="<%= "defect".equals(active) ? "active" : "" %>" href="<%= ctx %>/defect?action=list">缺陷管理</a>
